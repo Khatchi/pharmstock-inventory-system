@@ -32,6 +32,15 @@ class ReportViewSet(mixins.CreateModelMixin,
     queryset = Report.objects.all().select_related('generated_by')
     serializer_class = ReportSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        """ADMIN and MANAGER see all reports; PHARMACIST and STAFF see only their own."""
+        if getattr(self, 'swagger_fake_view', False):
+            return Report.objects.none()
+        qs = super().get_queryset()
+        if getattr(self.request.user, 'role', None) in ('ADMIN', 'MANAGER'):
+            return qs
+        return qs.filter(generated_by=self.request.user)
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = {
         'report_type': ['exact'],

@@ -114,13 +114,6 @@ class UserProfile(models.Model):
 
 @receiver(post_save, sender=User)
 def handle_user_profile(sender, instance, created, **kwargs):
-    """
-    Create or update user profile when User is saved.
-    Uses a single handler to avoid signal recursion.
-    """
+    """Create a user profile when a new User is created."""
     if created:
         UserProfile.objects.create(user=instance)
-    else:
-        # Only save if profile exists to avoid recursion
-        if hasattr(instance, 'profile'):
-            instance.profile.save()

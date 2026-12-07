@@ -1,4 +1,4 @@
-"""Baseline API tests for the inventory app."""
+"""API tests for the inventory app."""
 import unittest
 from datetime import date, timedelta
 
@@ -7,7 +7,9 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.inventory.models import BatchInfo, Category, InventoryItem, Medication, StockTransaction
+from apps.inventory.models import (
+    BatchInfo, Category, InventoryItem, Medication, StockAlert, StockTransaction, StockTransfer,
+)
 from apps.suppliers.models import Supplier
 
 User = get_user_model()
@@ -56,7 +58,8 @@ class InventoryCRUDAPITests(APITestCase):
     """Baseline CRUD tests for categories, medications, inventory items, batches, and transactions."""
 
     def setUp(self):
-        self.user = create_test_user(email="pharmacist@example.com", role="PHARMACIST")
+        self.manager = create_test_user(email="manager@example.com", role="MANAGER")
+        self.pharmacist = create_test_user(email="pharmacist@example.com", role="PHARMACIST")
         self.category, self.medication, self.item, self.supplier = (
             create_base_inventory_fixtures()
         )
@@ -75,7 +78,7 @@ class InventoryCRUDAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_create_and_list_category(self):
-        self.client.force_authenticate(user=self.user)
+        self.client.force_authenticate(user=self.manager)
         create_res = self.client.post(
             reverse("category-list"),
             {"name": "Antibiotics", "code": "ANTIB"},
@@ -88,7 +91,7 @@ class InventoryCRUDAPITests(APITestCase):
         self.assertEqual(list_res.data["count"], 2)
 
     def test_create_and_list_medication(self):
-        self.client.force_authenticate(user=self.user)
+        self.client.force_authenticate(user=self.manager)
         create_res = self.client.post(
             reverse("medication-list"),
             {
@@ -109,7 +112,7 @@ class InventoryCRUDAPITests(APITestCase):
         self.assertEqual(list_res.data["count"], 2)
 
     def test_create_and_list_inventory_item(self):
-        self.client.force_authenticate(user=self.user)
+        self.client.force_authenticate(user=self.manager)
         med2 = Medication.objects.create(
             name="Amoxicillin",
             generic_name="Amoxicillin",
@@ -141,7 +144,7 @@ class InventoryCRUDAPITests(APITestCase):
         self.assertEqual(list_res.data["count"], 2)
 
     def test_create_and_list_batch(self):
-        self.client.force_authenticate(user=self.user)
+        self.client.force_authenticate(user=self.pharmacist)
         create_res = self.client.post(
             reverse("batchinfo-list"),
             {
@@ -162,7 +165,7 @@ class InventoryCRUDAPITests(APITestCase):
         self.assertEqual(list_res.data["count"], 2)
 
     def test_create_and_list_stock_transaction(self):
-        self.client.force_authenticate(user=self.user)
+        self.client.force_authenticate(user=self.pharmacist)
         create_res = self.client.post(
             reverse("stocktransaction-list"),
             {
@@ -175,49 +178,100 @@ class InventoryCRUDAPITests(APITestCase):
             format="json",
         )
         self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(create_res.data["created_by"], self.user.email)
+        self.assertEqual(create_res.data["created_by"], self.pharmacist.email)
 
         list_res = self.client.get(reverse("stocktransaction-list"))
         self.assertEqual(list_res.status_code, status.HTTP_200_OK)
         self.assertEqual(list_res.data["count"], 1)
 
 
-class InventoryPermissionsCurrentBehaviourTests(APITestCase):
-    """Documents current permissive access where any authenticated role can mutate/delete."""
+class InventoryRolePermissionsTests(APITestCase):
+    """Role-based access control tests for inventory endpoints."""
 
     def setUp(self):
-        self.staff_user = create_test_user(email="staff@example.com", role="STAFF")
-        self.category, self.medication, _, _ = create_base_inventory_fixtures()
+        self.admin = create_test_user(email="admin@example.com", role="ADMIN")
+        self.manager = create_test_user(email="manager@example.com", role="MANAGER")
+        self.pharmacist = create_test_user(email="pharmacist@example.com", role="PHARMACIST")
+        self.staff = create_test_user(email="staff@example.com", role="STAFF")
+        self.category, self.medication, self.item, self.supplier = (
+            create_base_inventory_fixtures()
+        )
+        self.alert = StockAlert.objects.create(
+            inventory_item=self.item,
+            alert_type="LOW_STOCK",
+            priority="HIGH",
+            message="Low stock test",
+        )
+        self.transfer = StockTransfer.objects.create(
+            from_location="A1",
+            to_location="B1",
+            inventory_item=self.item,
+            quantity=5,
+        )
 
-    def test_staff_user_can_currently_create_and_delete_medication(self):
-        self.client.force_authenticate(user=self.staff_user)
-        create_res = self.client.post(
-            reverse("medication-list"),
-            {
-                "name": "Aspirin",
-                "generic_name": "Acetylsalicylic acid",
-                "dosage_form": "TAB",
-                "strength": "100mg",
-                "active_ingredient": "Aspirin",
-                "drug_code": "NDC-0099",
-                "category_id": str(self.category.category_id),
-            },
+    def test_any_authenticated_role_can_read_inventory_and_medications(self):
+        for user in (self.staff, self.pharmacist, self.manager, self.admin):
+            self.client.force_authenticate(user=user)
+            self.assertEqual(self.client.get(reverse("medication-list")).status_code, status.HTTP_200_OK)
+            self.assertEqual(self.client.get(reverse("inventoryitem-list")).status_code, status.HTTP_200_OK)
+
+    def test_staff_cannot_create_catalog_or_operational_records(self):
+        self.client.force_authenticate(user=self.staff)
+        cat_res = self.client.post(reverse("category-list"), {"name": "X", "code": "X"}, format="json")
+        tx_res = self.client.post(
+            reverse("stocktransaction-list"),
+            {"inventory_item_id": str(self.item.inventory_item_id), "transaction_type": "IN", "quantity": 1},
             format="json",
         )
-        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        resolve_res = self.client.post(reverse("stockalert-resolve", kwargs={"pk": self.alert.id}))
+        self.assertEqual(cat_res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(tx_res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(resolve_res.status_code, status.HTTP_403_FORBIDDEN)
 
-        del_res = self.client.delete(
-            reverse("medication-detail", kwargs={"pk": create_res.data["medication_id"]})
-        )
-        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
-
-    @unittest.expectedFailure
     def test_staff_user_cannot_delete_medication(self):
-        # Finding H4: RBAC is unenforced; STAFF users should not be allowed to delete medications
-        self.client.force_authenticate(user=self.staff_user)
+        self.client.force_authenticate(user=self.staff)
         url = reverse("medication-detail", kwargs={"pk": self.medication.medication_id})
         response = self.client.delete(url)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_pharmacist_permissions(self):
+        self.client.force_authenticate(user=self.pharmacist)
+        # Forbidden: create/delete categories or medications
+        cat_res = self.client.post(reverse("category-list"), {"name": "X", "code": "X"}, format="json")
+        self.assertEqual(cat_res.status_code, status.HTTP_403_FORBIDDEN)
+        del_res = self.client.delete(reverse("medication-detail", kwargs={"pk": self.medication.medication_id}))
+        self.assertEqual(del_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Allowed: transactions, counts, transfers, resolve alerts
+        tx_res = self.client.post(
+            reverse("stocktransaction-list"),
+            {"inventory_item_id": str(self.item.inventory_item_id), "transaction_type": "IN", "quantity": 5},
+            format="json",
+        )
+        count_res = self.client.post(
+            reverse("inventorycount-list"),
+            {"inventory_item_id": str(self.item.inventory_item_id), "expected_quantity": 50, "actual_quantity": 50},
+            format="json",
+        )
+        transfer_res = self.client.post(reverse("stocktransfer-complete", kwargs={"pk": self.transfer.transfer_id}))
+        resolve_res = self.client.post(reverse("stockalert-resolve", kwargs={"pk": self.alert.id}))
+        self.assertEqual(tx_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(count_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(transfer_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(resolve_res.status_code, status.HTTP_200_OK)
+
+    def test_manager_can_create_catalog_but_cannot_delete(self):
+        self.client.force_authenticate(user=self.manager)
+        cat_res = self.client.post(reverse("category-list"), {"name": "Vitamins", "code": "VIT"}, format="json")
+        self.assertEqual(cat_res.status_code, status.HTTP_201_CREATED)
+        del_res = self.client.delete(reverse("category-detail", kwargs={"pk": cat_res.data["category_id"]}))
+        self.assertEqual(del_res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_delete_category(self):
+        self.client.force_authenticate(user=self.admin)
+        cat = Category.objects.create(name="Temp", code="TMP")
+        del_res = self.client.delete(reverse("category-detail", kwargs={"pk": cat.category_id}))
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
 
 
 class InventoryExpectedBehaviourTests(APITestCase):
