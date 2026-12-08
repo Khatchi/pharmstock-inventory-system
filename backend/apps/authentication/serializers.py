@@ -1,6 +1,8 @@
 """
 Serializers for the authentication app.
 """
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from .models import User, UserProfile
 
@@ -33,6 +35,21 @@ class UserSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             'password': {'write_only': True, 'style': {'input_type': 'password'}}
         }
+
+    def validate(self, attrs):
+        """Enforce Django's AUTH_PASSWORD_VALIDATORS when setting or updating a password."""
+        password = attrs.get('password')
+        if password is not None:
+            user = self.instance or User(
+                email=attrs.get('email', ''),
+                first_name=attrs.get('first_name', ''),
+                last_name=attrs.get('last_name', ''),
+            )
+            try:
+                validate_password(password, user=user)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({'password': list(exc.messages)})
+        return attrs
 
     def create(self, validated_data):
         """

@@ -41,7 +41,7 @@ class InventoryItemAdmin(admin.ModelAdmin):
     search_fields = ('medication__name',)
     list_filter = ('status', 'storage_temp')
     ordering = ('medication__name',)
-    readonly_fields = ('stock_status',)
+    readonly_fields = ('current_stock', 'last_counted', 'stock_status')
     inlines = [BatchInfoInline]
 
 
@@ -54,6 +54,7 @@ class BatchInfoAdmin(admin.ModelAdmin):
                      'inventory_item__medication__name')
     list_filter = ('is_expired', 'is_recalled', 'supplier')
     ordering = ('expiry_date',)
+    readonly_fields = ('received_date', 'current_quantity', 'is_expired')
 
 
 @admin.register(StockTransaction)

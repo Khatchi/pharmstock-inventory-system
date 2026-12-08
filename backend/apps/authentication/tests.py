@@ -1,5 +1,10 @@
 """API tests for the authentication app."""
+from unittest.mock import patch
+
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import OperationalError
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -154,3 +159,97 @@ class UserProfileAPITests(APITestCase):
             self.client.force_authenticate(user=non_admin)
             response = self.client.get(reverse("user-list"))
             self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class ProductionReadinessTests(APITestCase):
+    """Tests for /health/, password validation, auth throttling, and JWT rotation/blacklist."""
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def test_health_check_returns_200_and_503_without_leaking_errors(self):
+        res = self.client.get(reverse("health_check"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.json(), {"status": "ok"})
+
+        with patch("pharmstock.urls.connection.cursor", side_effect=OperationalError("db secret detail")):
+            err_res = self.client.get(reverse("health_check"))
+        self.assertEqual(err_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(err_res.json(), {"status": "unavailable"})
+        self.assertNotIn("db secret detail", err_res.content.decode("utf-8"))
+
+    def test_weak_password_is_rejected_on_user_create_and_update(self):
+        admin = create_test_user(email="pw-admin@example.com", role="ADMIN")
+        self.client.force_authenticate(user=admin)
+
+        create_res = self.client.post(
+            reverse("user-list"),
+            {"email": "newuser@example.com", "password": "123", "role": "STAFF"},
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", create_res.data)
+
+        target = create_test_user(email="target@example.com", role="STAFF")
+        update_res = self.client.patch(
+            reverse("user-detail", kwargs={"pk": target.user_id}),
+            {"password": "password"},
+            format="json",
+        )
+        self.assertEqual(update_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", update_res.data)
+
+    def test_throttle_config_and_auth_endpoint_rate_limit(self):
+        self.assertIn("auth", settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"])
+        self.assertIn(
+            "rest_framework.throttling.AnonRateThrottle",
+            settings.REST_FRAMEWORK["DEFAULT_THROTTLE_CLASSES"],
+        )
+        self.assertIn(
+            "rest_framework.throttling.UserRateThrottle",
+            settings.REST_FRAMEWORK["DEFAULT_THROTTLE_CLASSES"],
+        )
+
+        # Auth scope is 10/minute; 11th request must be throttled with 429
+        cache.clear()
+        token_url = reverse("token_obtain_pair")
+        for _ in range(10):
+            self.client.post(
+                token_url,
+                {"email": "nobody@example.com", "password": "wrong"},
+                format="json",
+            )
+        throttled_res = self.client.post(
+            token_url,
+            {"email": "nobody@example.com", "password": "wrong"},
+            format="json",
+        )
+        self.assertEqual(throttled_res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_refresh_token_rotates_and_blacklists_previous_token(self):
+        user = create_test_user(email="jwt-rot@example.com", role="STAFF")
+        login_res = self.client.post(
+            reverse("token_obtain_pair"),
+            {"email": user.email, "password": TEST_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        old_refresh = login_res.data["refresh"]
+
+        refresh_res = self.client.post(
+            reverse("token_refresh"),
+            {"refresh": old_refresh},
+            format="json",
+        )
+        self.assertEqual(refresh_res.status_code, status.HTTP_200_OK)
+        self.assertIn("refresh", refresh_res.data)
+        self.assertNotEqual(refresh_res.data["refresh"], old_refresh)
+
+        # Reusing the rotated (blacklisted) refresh token must be rejected
+        reuse_res = self.client.post(
+            reverse("token_refresh"),
+            {"refresh": old_refresh},
+            format="json",
+        )
+        self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)
