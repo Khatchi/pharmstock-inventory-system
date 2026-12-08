@@ -67,3 +67,6 @@ coverage.xml
 # Dependencies
 node_modules/
 package-lock.json
+
+# Backups
+backup_before_4c.sql
