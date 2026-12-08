@@ -85,8 +85,16 @@ class InventoryItemSerializer(serializers.ModelSerializer):
     class Meta:
         """Meta options for the InventoryItemSerializer."""
         model = InventoryItem
-        fields = '__all__'
-        read_only_fields = ('inventory_item_id',)
+        fields = (
+            'inventory_item_id', 'medication', 'medication_id',
+            'current_stock', 'minimum_threshold', 'maximum_capacity',
+            'reorder_point', 'reorder_quantity', 'shelf_location',
+            'storage_temp', 'status', 'last_counted',
+            'unit_cost', 'selling_price', 'stock_status',
+        )
+        read_only_fields = (
+            'inventory_item_id', 'current_stock', 'last_counted', 'stock_status',
+        )
 
 
 class BatchInfoSerializer(serializers.ModelSerializer):
@@ -109,7 +117,12 @@ class BatchInfoSerializer(serializers.ModelSerializer):
             'current_quantity', 'supplier_id', 'supplier_name', 'purchase_order',
             'is_expired', 'is_recalled', 'recall_reason'
         )
-        read_only_fields = ('id', 'received_date', 'is_expired')
+        read_only_fields = ('id', 'received_date', 'current_quantity', 'is_expired')
+
+    def create(self, validated_data):
+        """Initialize new batches with zero current_quantity; stock enters via IN transactions."""
+        validated_data['current_quantity'] = 0
+        return super().create(validated_data)
 
 
 class StockTransactionSerializer(serializers.ModelSerializer):
@@ -128,7 +141,12 @@ class StockTransactionSerializer(serializers.ModelSerializer):
     class Meta:
         """Meta options for the StockTransactionSerializer."""
         model = StockTransaction
-        fields = '__all__'
+        fields = (
+            'id', 'inventory_item', 'inventory_item_id',
+            'batch_info', 'batch_info_id', 'transaction_type',
+            'quantity', 'reference_number', 'notes',
+            'created_by', 'created_at',
+        )
         read_only_fields = ('id', 'created_at', 'created_by')
 
 
@@ -167,8 +185,13 @@ class StockTransferSerializer(serializers.ModelSerializer):
     class Meta:
         """Meta options for the StockTransferSerializer."""
         model = StockTransfer
-        fields = '__all__'
-        read_only_fields = ('transfer_id', 'transfer_date', 'completed_date')
+        fields = (
+            'transfer_id', 'from_location', 'to_location',
+            'inventory_item', 'inventory_item_id',
+            'batch_info', 'batch_info_id', 'quantity',
+            'status', 'transfer_date', 'completed_date', 'notes',
+        )
+        read_only_fields = ('transfer_id', 'status', 'transfer_date', 'completed_date')
 
 
 class InventoryCountSerializer(serializers.ModelSerializer):
@@ -183,5 +206,12 @@ class InventoryCountSerializer(serializers.ModelSerializer):
     class Meta:
         """Meta options for the InventoryCountSerializer."""
         model = InventoryCount
-        fields = '__all__'
-        read_only_fields = ('count_id', 'count_date', 'discrepancy', 'counted_by')
+        fields = (
+            'count_id', 'inventory_item', 'inventory_item_id', 'counted_by',
+            'expected_quantity', 'actual_quantity', 'discrepancy',
+            'count_date', 'status', 'notes',
+        )
+        read_only_fields = (
+            'count_id', 'count_date', 'expected_quantity',
+            'status', 'discrepancy', 'counted_by',
+        )

@@ -9,7 +9,7 @@ Key features include:
 - Custom actions for specific business logic (e.g., resolving alerts).
 - Automated field population (e.g., `created_by` user).
 """
-from rest_framework import viewsets, filters, status
+from rest_framework import viewsets, filters, mixins, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
@@ -72,8 +72,11 @@ class BatchInfoViewSet(viewsets.ModelViewSet):
     ordering_fields = ['expiry_date', 'received_date']
 
 
-class StockTransactionViewSet(viewsets.ModelViewSet):
-    """API endpoint for auditing stock transactions."""
+class StockTransactionViewSet(mixins.CreateModelMixin,
+                              mixins.RetrieveModelMixin,
+                              mixins.ListModelMixin,
+                              viewsets.GenericViewSet):
+    """API endpoint for recording and auditing stock transactions (append-only)."""
     queryset = StockTransaction.objects.all().select_related(
         'inventory_item__medication', 'batch_info', 'created_by'
     )
@@ -81,7 +84,8 @@ class StockTransactionViewSet(viewsets.ModelViewSet):
     permission_classes = [IsPharmacyStaffWrite]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ['transaction_type', 'inventory_item', 'created_by']
-    ordering_fields = ['-created_at']
+    ordering_fields = ['created_at']
+    ordering = ['-created_at']
 
     def perform_create(self, serializer):
         """Record a stock transaction and update stock levels atomically."""

@@ -128,7 +128,7 @@ class InventoryCRUDAPITests(APITestCase):
             reverse("inventoryitem-list"),
             {
                 "medication_id": str(med2.medication_id),
-                "current_stock": 25,
+                "current_stock": 999,
                 "minimum_threshold": 5,
                 "maximum_capacity": 100,
                 "reorder_point": 15,
@@ -140,12 +140,13 @@ class InventoryCRUDAPITests(APITestCase):
             format="json",
         )
         self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_res.data["current_stock"], 0)
 
         list_res = self.client.get(reverse("inventoryitem-list"))
         self.assertEqual(list_res.status_code, status.HTTP_200_OK)
         self.assertEqual(list_res.data["count"], 2)
 
-    def test_create_and_list_batch(self):
+    def test_create_and_list_batch_starts_at_zero_and_loads_via_in_transaction(self):
         self.client.force_authenticate(user=self.pharmacist)
         create_res = self.client.post(
             reverse("batchinfo-list"),
@@ -155,12 +156,28 @@ class InventoryCRUDAPITests(APITestCase):
                 "manufacture_date": (date.today() - timedelta(days=10)).isoformat(),
                 "expiry_date": (date.today() + timedelta(days=180)).isoformat(),
                 "received_quantity": 20,
-                "current_quantity": 20,
+                "current_quantity": 999,
                 "supplier_id": str(self.supplier.supplier_id),
             },
             format="json",
         )
         self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_res.data["current_quantity"], 0)
+
+        # Initial stock enters only via an IN transaction
+        tx_res = self.client.post(
+            reverse("stocktransaction-list"),
+            {
+                "inventory_item_id": str(self.item.inventory_item_id),
+                "batch_info_id": create_res.data["id"],
+                "transaction_type": "IN",
+                "quantity": 20,
+            },
+            format="json",
+        )
+        self.assertEqual(tx_res.status_code, status.HTTP_201_CREATED)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 70)
 
         list_res = self.client.get(reverse("batchinfo-list"))
         self.assertEqual(list_res.status_code, status.HTTP_200_OK)
@@ -514,20 +531,59 @@ class InventoryExpectedBehaviourTests(APITestCase):
         self.assertEqual(self.batch.current_quantity, 50)
         self.assertEqual(StockTransaction.objects.count(), 0)
 
-    @unittest.expectedFailure
     def test_current_stock_cannot_be_directly_overwritten_via_api(self):
-        # Finding H1: InventoryItem.current_stock is writable via API, bypassing StockTransaction
         url = reverse(
             "inventoryitem-detail",
             kwargs={"pk": self.item.inventory_item_id},
         )
         self.client.patch(url, {"current_stock": 999}, format="json")
+        self.client.put(
+            url,
+            {
+                "medication_id": str(self.medication.medication_id),
+                "current_stock": 999,
+                "minimum_threshold": 10,
+                "maximum_capacity": 200,
+                "reorder_point": 20,
+                "reorder_quantity": 50,
+                "shelf_location": "A1",
+                "unit_cost": "1.50",
+                "selling_price": "2.50",
+            },
+            format="json",
+        )
         self.item.refresh_from_db()
         self.assertEqual(self.item.current_stock, 50)
 
-    @unittest.expectedFailure
-    def test_stock_transaction_cannot_be_deleted(self):
-        # Finding H1: StockTransactionViewSet allows DELETE on audit trail records
+    def test_batch_current_quantity_cannot_be_directly_overwritten_via_api(self):
+        url = reverse("batchinfo-detail", kwargs={"pk": self.batch.id})
+        self.client.patch(url, {"current_quantity": 999}, format="json")
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.current_quantity, 50)
+
+    def test_stock_transfer_status_is_read_only_on_create_and_patch(self):
+        create_res = self.client.post(
+            reverse("stocktransfer-list"),
+            {
+                "from_location": "A1",
+                "to_location": "B1",
+                "inventory_item_id": str(self.item.inventory_item_id),
+                "quantity": 5,
+                "status": "COMPLETED",
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_res.data["status"], "PENDING")
+
+        detail_url = reverse(
+            "stocktransfer-detail", kwargs={"pk": create_res.data["transfer_id"]}
+        )
+        patch_res = self.client.patch(detail_url, {"status": "COMPLETED"}, format="json")
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data["status"], "PENDING")
+
+    def test_stock_transaction_cannot_be_edited_or_deleted(self):
         tx = StockTransaction.objects.create(
             inventory_item=self.item,
             batch_info=self.batch,
@@ -536,8 +592,29 @@ class InventoryExpectedBehaviourTests(APITestCase):
             created_by=self.user,
         )
         url = reverse("stocktransaction-detail", kwargs={"pk": tx.id})
-        response = self.client.delete(url)
-        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(
+            self.client.put(
+                url,
+                {
+                    "inventory_item_id": str(self.item.inventory_item_id),
+                    "transaction_type": "IN",
+                    "quantity": 100,
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        self.assertEqual(
+            self.client.patch(url, {"quantity": 100}, format="json").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        # Authenticate as ADMIN so DELETE passes role check and hits 405 Method Not Allowed
+        admin = create_test_user(email="tx-admin@example.com", role="ADMIN")
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(
+            self.client.delete(url).status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
 
     @unittest.expectedFailure
     def test_batch_expiry_before_manufacture_is_rejected(self):
