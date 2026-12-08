@@ -5,6 +5,7 @@ import uuid
 from enum import Enum
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
@@ -112,19 +113,48 @@ class Category(models.Model):
         """Return a string representation of the category."""
         return f"{self.code} - {self.name}"
 
+    def clean(self):
+        """Prevent self-parenting and cycles in the category hierarchy."""
+        super().clean()
+        if self.pk and self.parent_category_id == self.pk:
+            raise ValidationError({'parent_category': 'A category cannot be its own parent.'})
+        visited = {self.pk} if self.pk else set()
+        parent = self.parent_category
+        while parent:
+            if parent.pk in visited:
+                raise ValidationError({'parent_category': 'Category hierarchy cannot contain cycles.'})
+            if parent.pk:
+                visited.add(parent.pk)
+            parent = parent.parent_category
+
     def save(self, *args, **kwargs):
-        """Save the category and update the level."""
+        """Save the category, update its level, and cascade level updates to descendants."""
         self.level = self._get_level()
         super().save(*args, **kwargs)
+        self._update_descendant_levels()
 
     def _get_level(self):
-        """Return the level of the category in the hierarchy."""
+        """Return the level of the category in the hierarchy, guarding against cycles."""
         level = 0
+        visited = {self.pk} if self.pk else set()
         p = self.parent_category
         while p:
+            if p.pk in visited:
+                raise ValidationError({'parent_category': 'Category hierarchy cannot contain cycles.'})
+            if p.pk:
+                visited.add(p.pk)
             level += 1
             p = p.parent_category
         return level
+
+    def _update_descendant_levels(self):
+        """Cascade level updates to all descendant categories."""
+        for child in Category.objects.filter(parent_category=self):
+            expected_level = self.level + 1
+            if child.level != expected_level:
+                Category.objects.filter(pk=child.pk).update(level=expected_level)
+                child.level = expected_level
+            child._update_descendant_levels()
 
 
 class Medication(models.Model):
@@ -328,6 +358,21 @@ class BatchInfo(models.Model):
     def __str__(self):
         """Return a string representation of the batch info."""
         return f"Batch {self.batch_number} - {self.inventory_item.medication_name}"
+
+    def clean(self):
+        """Validate batch dates and quantities."""
+        super().clean()
+        errors = {}
+        if self.manufacture_date and self.expiry_date and self.expiry_date <= self.manufacture_date:
+            errors['expiry_date'] = 'Expiry date must be after manufacture date.'
+        if (
+            self.received_quantity is not None
+            and self.current_quantity is not None
+            and self.current_quantity > self.received_quantity
+        ):
+            errors['current_quantity'] = 'Current quantity cannot exceed received quantity.'
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
         """Save the batch info and update the expired status."""

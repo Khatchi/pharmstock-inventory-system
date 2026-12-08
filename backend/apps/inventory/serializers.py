@@ -54,6 +54,23 @@ class CategorySerializer(serializers.ModelSerializer):
         )
         read_only_fields = ('category_id', 'level')
 
+    def validate(self, attrs):
+        """Reject self-parenting and cycles in category hierarchy."""
+        parent = attrs.get('parent_category', getattr(self.instance, 'parent_category', None))
+        if self.instance and parent is not None:
+            if parent.pk == self.instance.pk:
+                raise serializers.ValidationError({'parent_category': 'A category cannot be its own parent.'})
+            visited = {self.instance.pk}
+            cursor = parent
+            while cursor is not None:
+                if cursor.pk in visited:
+                    raise serializers.ValidationError(
+                        {'parent_category': 'Category hierarchy cannot contain cycles.'}
+                    )
+                visited.add(cursor.pk)
+                cursor = cursor.parent_category
+        return attrs
+
 
 class MedicationSerializer(serializers.ModelSerializer):
     """Serializer for creating and retrieving Medication instances."""
@@ -118,6 +135,34 @@ class BatchInfoSerializer(serializers.ModelSerializer):
             'is_expired', 'is_recalled', 'recall_reason'
         )
         read_only_fields = ('id', 'received_date', 'current_quantity', 'is_expired')
+
+    def validate(self, attrs):
+        """Validate batch expiry_date > manufacture_date and current_quantity <= received_quantity."""
+        manufacture_date = attrs.get(
+            'manufacture_date', getattr(self.instance, 'manufacture_date', None)
+        )
+        expiry_date = attrs.get(
+            'expiry_date', getattr(self.instance, 'expiry_date', None)
+        )
+        received_quantity = attrs.get(
+            'received_quantity', getattr(self.instance, 'received_quantity', None)
+        )
+        current_quantity = attrs.get(
+            'current_quantity', getattr(self.instance, 'current_quantity', 0)
+        )
+
+        errors = {}
+        if manufacture_date and expiry_date and expiry_date <= manufacture_date:
+            errors['expiry_date'] = 'Expiry date must be after manufacture date.'
+        if (
+            received_quantity is not None
+            and current_quantity is not None
+            and current_quantity > received_quantity
+        ):
+            errors['current_quantity'] = 'Current quantity cannot exceed received quantity.'
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
     def create(self, validated_data):
         """Initialize new batches with zero current_quantity; stock enters via IN transactions."""

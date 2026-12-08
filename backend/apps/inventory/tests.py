@@ -3,6 +3,8 @@ import unittest
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
@@ -263,7 +265,8 @@ class InventoryRolePermissionsTests(APITestCase):
         del_res = self.client.delete(reverse("medication-detail", kwargs={"pk": self.medication.medication_id}))
         self.assertEqual(del_res.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Allowed: transactions, counts, transfers, resolve alerts
+        # Allowed: resolve alerts, transactions, counts, transfers
+        resolve_res = self.client.post(reverse("stockalert-resolve", kwargs={"pk": self.alert.id}))
         tx_res = self.client.post(
             reverse("stocktransaction-list"),
             {"inventory_item_id": str(self.item.inventory_item_id), "transaction_type": "IN", "quantity": 5},
@@ -275,11 +278,10 @@ class InventoryRolePermissionsTests(APITestCase):
             format="json",
         )
         transfer_res = self.client.post(reverse("stocktransfer-complete", kwargs={"pk": self.transfer.transfer_id}))
-        resolve_res = self.client.post(reverse("stockalert-resolve", kwargs={"pk": self.alert.id}))
+        self.assertEqual(resolve_res.status_code, status.HTTP_200_OK)
         self.assertEqual(tx_res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(count_res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(transfer_res.status_code, status.HTTP_200_OK)
-        self.assertEqual(resolve_res.status_code, status.HTTP_200_OK)
 
     def test_manager_can_create_catalog_but_cannot_delete(self):
         self.client.force_authenticate(user=self.manager)
@@ -745,9 +747,240 @@ class InventoryDatabaseConstraintsTests(TestCase):
                     quantity=0,
                 )
 
-    @unittest.expectedFailure
+
+class InventoryStep5ValidationAndAlertsTests(APITestCase):
+    """Tests for batch validation, expiry command, category cycles, alerts, and PENDING transfers."""
+
+    def setUp(self):
+        self.manager = create_test_user(email="step5-mgr@example.com", role="MANAGER")
+        self.category, self.medication, self.item, self.supplier = (
+            create_base_inventory_fixtures()
+        )
+        self.client.force_authenticate(user=self.manager)
+
+    def test_batch_clean_rejects_current_quantity_gt_received_quantity(self):
+        bad_batch = BatchInfo(
+            inventory_item=self.item,
+            batch_number="BATCH-GT",
+            manufacture_date=date.today() - timedelta(days=10),
+            expiry_date=date.today() + timedelta(days=100),
+            received_quantity=10,
+            current_quantity=15,
+            supplier=self.supplier,
+        )
+        with self.assertRaises(DjangoValidationError):
+            bad_batch.clean()
+
+    def test_update_expired_batches_command_marks_past_expiry_batches(self):
+        past_batch = BatchInfo.objects.create(
+            inventory_item=self.item,
+            batch_number="BATCH-PAST",
+            manufacture_date=date.today() - timedelta(days=60),
+            expiry_date=date.today() - timedelta(days=2),
+            received_quantity=10,
+            current_quantity=10,
+            supplier=self.supplier,
+        )
+        # Simulate a batch that aged past expiry without being re-saved
+        BatchInfo.objects.filter(pk=past_batch.pk).update(is_expired=False)
+        past_batch.refresh_from_db()
+        self.assertFalse(past_batch.is_expired)
+
+        call_command("update_expired_batches")
+        past_batch.refresh_from_db()
+        self.assertTrue(past_batch.is_expired)
+
+    def test_category_cycle_protection_and_descendant_level_cascading(self):
+        a = Category.objects.create(name="A", code="CAT-A")
+        b = Category.objects.create(name="B", code="CAT-B", parent_category=a)
+        c = Category.objects.create(name="C", code="CAT-C", parent_category=b)
+        self.assertEqual((a.level, b.level, c.level), (0, 1, 2))
+
+        # Self-parenting rejected in clean() and API
+        a.parent_category = a
+        with self.assertRaises(DjangoValidationError):
+            a.clean()
+        a.refresh_from_db()
+
+        self.assertEqual(
+            self.client.patch(
+                reverse("category-detail", kwargs={"pk": a.category_id}),
+                {"parent_category": str(a.category_id)},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # 2-node cycle A -> B -> A rejected
+        self.assertEqual(
+            self.client.patch(
+                reverse("category-detail", kwargs={"pk": a.category_id}),
+                {"parent_category": str(b.category_id)},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # 3-node deep cycle A -> B -> C -> A rejected
+        a.parent_category = c
+        with self.assertRaises(DjangoValidationError):
+            a.clean()
+        a.refresh_from_db()
+        self.assertEqual(
+            self.client.patch(
+                reverse("category-detail", kwargs={"pk": a.category_id}),
+                {"parent_category": str(c.category_id)},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Reparenting B under a new root updates C's level automatically
+        new_root = Category.objects.create(name="Root", code="CAT-ROOT")
+        new_sub = Category.objects.create(name="Sub", code="CAT-SUB", parent_category=new_root)
+        b.parent_category = new_sub
+        b.save()
+        b.refresh_from_db()
+        c.refresh_from_db()
+        self.assertEqual(b.level, 2)
+        self.assertEqual(c.level, 3)
+
+    def test_stock_alert_creation_deduplication_and_auto_resolve(self):
+        # Drop stock from 50 -> 15 (<= reorder_point=20): creates 1 LOW_STOCK alert
+        services.record_transaction(
+            inventory_item=self.item,
+            transaction_type="OUT",
+            quantity=35,
+            created_by=self.manager,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item, alert_type="LOW_STOCK", is_resolved=False
+            ).count(),
+            1,
+        )
+
+        # Another OUT keeping stock <= reorder_point (15 -> 10) must NOT duplicate LOW_STOCK
+        services.record_transaction(
+            inventory_item=self.item,
+            transaction_type="OUT",
+            quantity=5,
+            created_by=self.manager,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item, alert_type="LOW_STOCK", is_resolved=False
+            ).count(),
+            1,
+        )
+
+        # Drop to 0: creates OUT_OF_STOCK and resolves LOW_STOCK
+        services.record_transaction(
+            inventory_item=self.item,
+            transaction_type="OUT",
+            quantity=10,
+            created_by=self.manager,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item, alert_type="OUT_OF_STOCK", is_resolved=False
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item, alert_type="LOW_STOCK", is_resolved=False
+            ).count(),
+            0,
+        )
+
+        # Restock above reorder_point (0 -> 30): auto-resolves OUT_OF_STOCK
+        services.record_transaction(
+            inventory_item=self.item,
+            transaction_type="IN",
+            quantity=30,
+            created_by=self.manager,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(inventory_item=self.item, is_resolved=False).count(),
+            0,
+        )
+
+    def test_expiring_soon_alert_created_and_auto_resolved_on_depletion(self):
+        soon_batch = BatchInfo.objects.create(
+            inventory_item=self.item,
+            batch_number="BATCH-SOON",
+            manufacture_date=date.today() - timedelta(days=30),
+            expiry_date=date.today() + timedelta(days=30),
+            received_quantity=20,
+            current_quantity=0,
+            supplier=self.supplier,
+        )
+        # IN 10 units triggers EXPIRING_SOON alert
+        services.record_transaction(
+            inventory_item=self.item,
+            batch_info=soon_batch,
+            transaction_type="IN",
+            quantity=10,
+            created_by=self.manager,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item,
+                batch_info=soon_batch,
+                alert_type="EXPIRING_SOON",
+                is_resolved=False,
+            ).count(),
+            1,
+        )
+
+        # Depleting batch to 0 auto-resolves EXPIRING_SOON
+        services.record_transaction(
+            inventory_item=self.item,
+            batch_info=soon_batch,
+            transaction_type="OUT",
+            quantity=10,
+            created_by=self.manager,
+        )
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item,
+                batch_info=soon_batch,
+                alert_type="EXPIRING_SOON",
+                is_resolved=False,
+            ).count(),
+            0,
+        )
+
+    def test_pending_transfer_can_be_completed(self):
+        transfer = StockTransfer.objects.create(
+            from_location="A1",
+            to_location="B1",
+            inventory_item=self.item,
+            quantity=5,
+            status="PENDING",
+        )
+        res = self.client.post(
+            reverse("stocktransfer-complete", kwargs={"pk": transfer.transfer_id})
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, "COMPLETED")
+
     def test_batch_expiry_before_manufacture_is_rejected(self):
-        # Finding M1: BatchInfo allows expiry_date <= manufacture_date
+        # Verify model clean() and API serializer both reject expiry_date <= manufacture_date
+        bad_batch = BatchInfo(
+            inventory_item=self.item,
+            batch_number="BATCH-CLEAN-BAD",
+            manufacture_date=date.today(),
+            expiry_date=date.today() - timedelta(days=5),
+            received_quantity=10,
+            current_quantity=0,
+            supplier=self.supplier,
+        )
+        with self.assertRaises(DjangoValidationError):
+            bad_batch.clean()
+
         response = self.client.post(
             reverse("batchinfo-list"),
             {
@@ -756,7 +989,7 @@ class InventoryDatabaseConstraintsTests(TestCase):
                 "manufacture_date": date.today().isoformat(),
                 "expiry_date": (date.today() - timedelta(days=5)).isoformat(),
                 "received_quantity": 10,
-                "current_quantity": 10,
+                "current_quantity": 0,
                 "supplier_id": str(self.supplier.supplier_id),
             },
             format="json",
