@@ -3,6 +3,8 @@ import unittest
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -70,7 +72,7 @@ class InventoryCRUDAPITests(APITestCase):
             batch_number="BATCH-001",
             manufacture_date=date.today() - timedelta(days=30),
             expiry_date=date.today() + timedelta(days=365),
-            received_quantity=50,
+            received_quantity=100,
             current_quantity=50,
             supplier=self.supplier,
         )
@@ -306,7 +308,7 @@ class InventoryExpectedBehaviourTests(APITestCase):
             batch_number="BATCH-EXP-1",
             manufacture_date=date.today() - timedelta(days=30),
             expiry_date=date.today() + timedelta(days=365),
-            received_quantity=50,
+            received_quantity=100,
             current_quantity=50,
             supplier=self.supplier,
         )
@@ -375,7 +377,7 @@ class InventoryExpectedBehaviourTests(APITestCase):
                 format="json",
             )
             self.assertEqual(res.status_code, status.HTTP_201_CREATED)
-            self.assertEqual(res.data["quantity"], -10)
+            self.assertEqual(res.data["quantity"], 10)
 
         self.item.refresh_from_db()
         self.batch.refresh_from_db()
@@ -432,7 +434,7 @@ class InventoryExpectedBehaviourTests(APITestCase):
             format="json",
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(res.data["quantity"], -12)
+        self.assertEqual(res.data["quantity"], 12)
         self.item.refresh_from_db()
         self.assertEqual(self.item.current_stock, 38)
 
@@ -492,7 +494,7 @@ class InventoryExpectedBehaviourTests(APITestCase):
         self.assertEqual(self.item.current_stock, 45)
         self.assertIsNotNone(self.item.last_counted)
         self.assertEqual(
-            StockTransaction.objects.filter(transaction_type="ADJUST", quantity=-5).count(),
+            StockTransaction.objects.filter(transaction_type="ADJUST", quantity=5).count(),
             1,
         )
 
@@ -615,6 +617,133 @@ class InventoryExpectedBehaviourTests(APITestCase):
             self.client.delete(url).status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+
+class InventoryDatabaseConstraintsTests(TestCase):
+    """Verify PostgreSQL CheckConstraints reject invalid rows at the database level."""
+
+    def setUp(self):
+        self.user = create_test_user(email="constraints@example.com", role="ADMIN")
+        self.category, self.medication, self.item, self.supplier = (
+            create_base_inventory_fixtures()
+        )
+
+    def test_inventory_item_constraints(self):
+        med2 = Medication.objects.create(
+            name="Med2",
+            generic_name="Med2",
+            dosage_form="TAB",
+            strength="10mg",
+            active_ingredient="Med2",
+            drug_code="NDC-CON-2",
+            category=self.category,
+        )
+        # minimum_threshold > maximum_capacity
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                InventoryItem.objects.create(
+                    medication=med2,
+                    current_stock=0,
+                    minimum_threshold=50,
+                    maximum_capacity=20,
+                    reorder_point=20,
+                    reorder_quantity=5,
+                    shelf_location="Z1",
+                    unit_cost="1.00",
+                    selling_price="2.00",
+                )
+
+        # reorder_point outside [minimum_threshold, maximum_capacity]
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                InventoryItem.objects.create(
+                    medication=med2,
+                    current_stock=0,
+                    minimum_threshold=10,
+                    maximum_capacity=50,
+                    reorder_point=5,
+                    reorder_quantity=5,
+                    shelf_location="Z1",
+                    unit_cost="1.00",
+                    selling_price="2.00",
+                )
+
+        # negative unit_cost
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                InventoryItem.objects.create(
+                    medication=med2,
+                    current_stock=0,
+                    minimum_threshold=10,
+                    maximum_capacity=50,
+                    reorder_point=20,
+                    reorder_quantity=5,
+                    shelf_location="Z1",
+                    unit_cost="-1.00",
+                    selling_price="2.00",
+                )
+
+    def test_batch_info_constraints(self):
+        # received_quantity == 0
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                BatchInfo.objects.create(
+                    inventory_item=self.item,
+                    batch_number="BAD-RECV-0",
+                    manufacture_date=date.today() - timedelta(days=10),
+                    expiry_date=date.today() + timedelta(days=10),
+                    received_quantity=0,
+                    current_quantity=0,
+                    supplier=self.supplier,
+                )
+
+        # current_quantity > received_quantity
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                BatchInfo.objects.create(
+                    inventory_item=self.item,
+                    batch_number="BAD-CURR-GT",
+                    manufacture_date=date.today() - timedelta(days=10),
+                    expiry_date=date.today() + timedelta(days=10),
+                    received_quantity=10,
+                    current_quantity=15,
+                    supplier=self.supplier,
+                )
+
+        # expiry_date <= manufacture_date
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                BatchInfo.objects.create(
+                    inventory_item=self.item,
+                    batch_number="BAD-EXP-DATE",
+                    manufacture_date=date.today(),
+                    expiry_date=date.today(),
+                    received_quantity=10,
+                    current_quantity=0,
+                    supplier=self.supplier,
+                )
+
+    def test_stock_transaction_and_transfer_constraints(self):
+        # StockTransaction quantity <= 0
+        for bad_qty in (0, -5):
+            with self.assertRaises(IntegrityError):
+                with transaction.atomic():
+                    StockTransaction.objects.create(
+                        inventory_item=self.item,
+                        transaction_type="IN",
+                        quantity=bad_qty,
+                        created_by=self.user,
+                    )
+
+        # StockTransfer quantity < 1
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                StockTransfer.objects.create(
+                    from_location="A1",
+                    to_location="B1",
+                    inventory_item=self.item,
+                    quantity=0,
+                )
 
     @unittest.expectedFailure
     def test_batch_expiry_before_manufacture_is_rejected(self):

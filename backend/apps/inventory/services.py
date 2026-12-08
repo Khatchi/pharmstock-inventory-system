@@ -80,11 +80,13 @@ def record_transaction(
                 batch.current_quantity = F('current_quantity') - quantity
                 batch.save(update_fields=['current_quantity'])
                 batch.refresh_from_db(fields=['current_quantity'])
-            recorded_qty = -quantity
+            recorded_qty = quantity
 
         elif transaction_type == 'ADJUST':
             if batch is not None:
                 diff = quantity - batch.current_quantity
+                if diff == 0:
+                    raise ValidationError({'quantity': 'Adjustment quantity matches current batch quantity.'})
                 if item.current_stock + diff < 0:
                     raise ValidationError({'quantity': 'Adjustment would result in negative inventory stock.'})
                 batch.current_quantity = quantity
@@ -94,9 +96,11 @@ def record_transaction(
                 item.refresh_from_db(fields=['current_stock'])
             else:
                 diff = quantity - item.current_stock
+                if diff == 0:
+                    raise ValidationError({'quantity': 'Adjustment quantity matches current stock.'})
                 item.current_stock = quantity
                 item.save(update_fields=['current_stock'])
-            recorded_qty = diff
+            recorded_qty = abs(diff)
 
         elif transaction_type == 'TRANSFER':
             if item.current_stock < quantity:
@@ -189,7 +193,7 @@ def reconcile_count(*, inventory_item, actual_quantity, counted_by, notes=''):
             StockTransaction.objects.create(
                 inventory_item=item,
                 transaction_type='ADJUST',
-                quantity=diff,
+                quantity=abs(diff),
                 reference_number=str(count.count_id),
                 notes=notes or 'Physical inventory count reconciliation',
                 created_by=counted_by,

@@ -213,6 +213,39 @@ class InventoryItem(models.Model):
             models.Index(fields=['status']),
             models.Index(fields=['current_stock']),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(current_stock__gte=0),
+                name='inventory_item_current_stock_gte_0',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(maximum_capacity__gte=1),
+                name='inventory_item_max_capacity_gte_1',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reorder_quantity__gte=1),
+                name='inventory_item_reorder_quantity_gte_1',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(minimum_threshold__lte=models.F('maximum_capacity')),
+                name='inventory_item_min_lte_max',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    reorder_point__gte=models.F('minimum_threshold'),
+                    reorder_point__lte=models.F('maximum_capacity'),
+                ),
+                name='inventory_item_reorder_between_min_and_max',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_cost__gte=0),
+                name='inventory_item_unit_cost_gte_0',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(selling_price__gte=0),
+                name='inventory_item_selling_price_gte_0',
+            ),
+        ]
 
     @property
     def medication_name(self):
@@ -273,6 +306,24 @@ class BatchInfo(models.Model):
             models.Index(fields=['expiry_date']),
             models.Index(fields=['is_expired']),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(current_quantity__gte=0),
+                name='batch_current_quantity_gte_0',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(received_quantity__gt=0),
+                name='batch_received_quantity_gt_0',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(current_quantity__lte=models.F('received_quantity')),
+                name='batch_current_lte_received',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expiry_date__gt=models.F('manufacture_date')),
+                name='batch_expiry_after_manufacture',
+            ),
+        ]
 
     def __str__(self):
         """Return a string representation of the batch info."""
@@ -314,6 +365,12 @@ class StockTransaction(models.Model):
         indexes = [
             models.Index(fields=['transaction_type']),
             models.Index(fields=['created_at']),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name='stock_transaction_quantity_gt_0',
+            ),
         ]
 
     def __str__(self):
@@ -377,6 +434,12 @@ class StockTransfer(models.Model):
         """Meta options for the StockTransfer model."""
         app_label = 'inventory'
         ordering = ['-transfer_date']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1),
+                name='stock_transfer_quantity_gte_1',
+            ),
+        ]
 
     def __str__(self):
         """Return a string representation of the stock transfer."""
@@ -404,6 +467,16 @@ class InventoryCount(models.Model):
         """Meta options for InventoryCount."""
         app_label = 'inventory'
         ordering = ['-count_date']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(expected_quantity__gte=0),
+                name='inventory_count_expected_gte_0',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(actual_quantity__gte=0),
+                name='inventory_count_actual_gte_0',
+            ),
+        ]
 
     def __str__(self):
         """Return a string representation of the inventory count."""
