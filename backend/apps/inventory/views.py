@@ -110,7 +110,8 @@ class StockAlertViewSet(viewsets.ModelViewSet):
     permission_classes = [IsPharmacyStaffWrite]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ['alert_type', 'priority', 'is_active', 'is_resolved']
-    ordering_fields = ['-created_at', 'priority']
+    ordering_fields = ['created_at', 'priority']
+    ordering = ['-created_at']
 
     @action(detail=True, methods=['post'])
     def resolve(self, request, pk=None):
@@ -138,7 +139,8 @@ class StockTransferViewSet(viewsets.ModelViewSet):
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['status', 'from_location', 'to_location']
     search_fields = ['inventory_item__medication__name', 'notes']
-    ordering_fields = ['-transfer_date']
+    ordering_fields = ['transfer_date']
+    ordering = ['-transfer_date']
 
     @action(detail=True, methods=['post'])
     def complete(self, request, pk=None):
@@ -154,7 +156,8 @@ class InventoryCountViewSet(viewsets.ModelViewSet):
     permission_classes = [IsPharmacyStaffWrite]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ['status', 'inventory_item']
-    ordering_fields = ['-count_date']
+    ordering_fields = ['count_date']
+    ordering = ['-count_date']
 
     def perform_create(self, serializer):
         """Record a physical inventory count and reconcile any discrepancy."""

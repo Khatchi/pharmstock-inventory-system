@@ -27,6 +27,7 @@ local_settings.py
 db.sqlite3
 db.sqlite3-journal
 media/
+profile_pics/
 static/
 
 # Virtual Environment
@@ -70,3 +71,5 @@ package-lock.json
 
 # Backups
 backup_before_4c.sql
+
+docs/

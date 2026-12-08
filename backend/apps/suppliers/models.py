@@ -4,9 +4,6 @@ Supplier models for the pharmstock application.
 import uuid
 from django.db import models
 
-
-# Create your models here.
-
 SUPPLIER_TYPES = [
         ('MANUFACTURER', 'Manufacturer'),
         ('DISTRIBUTOR', 'Distributor'),

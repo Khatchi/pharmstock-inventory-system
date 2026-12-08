@@ -1,12 +1,11 @@
 """API tests for the inventory app."""
-import unittest
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -966,6 +965,37 @@ class InventoryStep5ValidationAndAlertsTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         transfer.refresh_from_db()
         self.assertEqual(transfer.status, "COMPLETED")
+
+    @override_settings(DEBUG=False)
+    def test_swagger_and_redoc_require_admin_when_debug_is_false(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self.client.get(reverse("schema-swagger-ui")).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.client.force_authenticate(user=self.manager)
+        self.assertEqual(
+            self.client.get(reverse("schema-swagger-ui")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        admin = create_test_user(email="swagger-admin@example.com", role="ADMIN")
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(
+            self.client.get(reverse("schema-swagger-ui")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(reverse("schema-redoc")).status_code,
+            status.HTTP_200_OK,
+        )
+
+    @override_settings(DEBUG=True)
+    def test_swagger_is_public_when_debug_is_true(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self.client.get(reverse("schema-swagger-ui")).status_code,
+            status.HTTP_200_OK,
+        )
 
     def test_batch_expiry_before_manufacture_is_rejected(self):
         # Verify model clean() and API serializer both reject expiry_date <= manufacture_date

@@ -1,4 +1,5 @@
 """Role-based DRF permission classes for pharmstock."""
+from django.conf import settings
 from rest_framework import permissions
 
 
@@ -54,3 +55,12 @@ class IsAdminOrManagerWrite(RoleBasedPermission):
 class IsPharmacyStaffWrite(RoleBasedPermission):
     """Allow read to all authenticated users, write to ADMIN/MANAGER/PHARMACIST, delete to ADMIN."""
     write_roles = ('ADMIN', 'MANAGER', 'PHARMACIST')
+
+
+class IsDebugOrAdminRole(permissions.BasePermission):
+    """Allow access when DEBUG is True; otherwise require role='ADMIN'."""
+
+    def has_permission(self, request, view):
+        if settings.DEBUG:
+            return True
+        return _user_role(request) == 'ADMIN'

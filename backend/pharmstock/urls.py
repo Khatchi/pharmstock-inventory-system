@@ -4,11 +4,14 @@ Main URL configuration for the pharmstock project.
 This module routes URLs to the appropriate apps and sets up the
 API documentation endpoints using drf-yasg for Swagger and ReDoc.
 """
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path, include
-from rest_framework import permissions
 from drf_yasg.views import get_schema_view
 from drf_yasg import openapi
+
+from utils.permissions import IsDebugOrAdminRole
 
 # Configure the schema view for API documentation
 schema_view = get_schema_view(
@@ -21,7 +24,7 @@ schema_view = get_schema_view(
       license=openapi.License(name="BSD License"),
    ),
    public=True,
-   permission_classes=(permissions.AllowAny,),
+   permission_classes=(IsDebugOrAdminRole,),
 )
 
 # Main URL patterns for the project
@@ -41,3 +44,6 @@ urlpatterns = [
     path('swagger/', schema_view.with_ui('swagger', cache_timeout=0), name='schema-swagger-ui'),
     path('redoc/', schema_view.with_ui('redoc', cache_timeout=0), name='schema-redoc'),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
