@@ -26,6 +26,7 @@ from .serializers import (
     BatchInfoSerializer, StockTransactionSerializer, StockAlertSerializer,
     StockTransferSerializer, InventoryCountSerializer
 )
+from .services import complete_transfer, reconcile_count, record_transaction
 
 class CategoryViewSet(viewsets.ModelViewSet):
     """API endpoint for managing drug categories."""
@@ -83,8 +84,17 @@ class StockTransactionViewSet(viewsets.ModelViewSet):
     ordering_fields = ['-created_at']
 
     def perform_create(self, serializer):
-        """Set the `created_by` field to the current user."""
-        serializer.save(created_by=self.request.user)
+        """Record a stock transaction and update stock levels atomically."""
+        data = serializer.validated_data
+        serializer.instance = record_transaction(
+            inventory_item=data['inventory_item'],
+            batch_info=data.get('batch_info'),
+            transaction_type=data['transaction_type'],
+            quantity=data['quantity'],
+            reference_number=data.get('reference_number', ''),
+            notes=data.get('notes', ''),
+            created_by=self.request.user,
+        )
 
 
 class StockAlertViewSet(viewsets.ModelViewSet):
@@ -128,15 +138,9 @@ class StockTransferViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def complete(self, request, pk=None):
-        """Mark a stock transfer as completed."""
-        transfer = self.get_object()
-        if transfer.status == 'COMPLETED':
-            return Response({'status': 'Transfer already completed'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        transfer.status = 'COMPLETED'
-        transfer.completed_date = timezone.now()
-        transfer.save()
-        return Response({'status': 'Transfer marked as completed'})
+        """Mark a stock transfer as completed and log a TRANSFER transaction."""
+        transfer = complete_transfer(transfer=self.get_object(), completed_by=request.user)
+        return Response(self.get_serializer(transfer).data)
 
 
 class InventoryCountViewSet(viewsets.ModelViewSet):
@@ -149,5 +153,11 @@ class InventoryCountViewSet(viewsets.ModelViewSet):
     ordering_fields = ['-count_date']
 
     def perform_create(self, serializer):
-        """Set the `counted_by` field to the current user."""
-        serializer.save(counted_by=self.request.user)
+        """Record a physical inventory count and reconcile any discrepancy."""
+        data = serializer.validated_data
+        serializer.instance = reconcile_count(
+            inventory_item=data['inventory_item'],
+            actual_quantity=data['actual_quantity'],
+            counted_by=self.request.user,
+            notes=data.get('notes', ''),
+        )

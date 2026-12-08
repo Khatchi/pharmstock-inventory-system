@@ -7,8 +7,10 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from apps.inventory import services
 from apps.inventory.models import (
-    BatchInfo, Category, InventoryItem, Medication, StockAlert, StockTransaction, StockTransfer,
+    BatchInfo, Category, InventoryCount, InventoryItem, Medication,
+    StockAlert, StockTransaction, StockTransfer,
 )
 from apps.suppliers.models import Supplier
 
@@ -293,9 +295,7 @@ class InventoryExpectedBehaviourTests(APITestCase):
         )
         self.client.force_authenticate(user=self.user)
 
-    @unittest.expectedFailure
     def test_stock_in_transaction_updates_stock_and_batch(self):
-        # Finding H1: StockTransaction IN does not update InventoryItem.current_stock or BatchInfo.current_quantity
         response = self.client.post(
             reverse("stocktransaction-list"),
             {
@@ -312,20 +312,207 @@ class InventoryExpectedBehaviourTests(APITestCase):
         self.assertEqual(self.item.current_stock, 65)
         self.assertEqual(self.batch.current_quantity, 65)
 
-    @unittest.expectedFailure
     def test_stock_out_exceeding_stock_is_rejected(self):
-        # Findings H1 & H2: StockTransaction OUT exceeding current_stock is not rejected
         response = self.client.post(
             reverse("stocktransaction-list"),
             {
                 "inventory_item_id": str(self.item.inventory_item_id),
                 "batch_info_id": self.batch.id,
                 "transaction_type": "OUT",
-                "quantity": -999,
+                "quantity": 999,
             },
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.item.refresh_from_db()
+        self.batch.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 50)
+        self.assertEqual(self.batch.current_quantity, 50)
+        self.assertEqual(StockTransaction.objects.count(), 0)
+
+    def test_non_positive_quantity_is_rejected(self):
+        for bad_qty in (0, -5):
+            response = self.client.post(
+                reverse("stocktransaction-list"),
+                {
+                    "inventory_item_id": str(self.item.inventory_item_id),
+                    "transaction_type": "IN",
+                    "quantity": bad_qty,
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 50)
+
+    def test_outbound_expired_and_damaged_subtract_stock_and_batch(self):
+        for tx_type in ("OUT", "EXPIRED", "DAMAGED"):
+            res = self.client.post(
+                reverse("stocktransaction-list"),
+                {
+                    "inventory_item_id": str(self.item.inventory_item_id),
+                    "batch_info_id": self.batch.id,
+                    "transaction_type": tx_type,
+                    "quantity": 10,
+                },
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(res.data["quantity"], -10)
+
+        self.item.refresh_from_db()
+        self.batch.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 20)
+        self.assertEqual(self.batch.current_quantity, 20)
+
+    def test_out_rejects_expired_and_recalled_batches_and_rolls_back(self):
+        expired_batch = BatchInfo.objects.create(
+            inventory_item=self.item,
+            batch_number="BATCH-EXPIRED",
+            manufacture_date=date.today() - timedelta(days=60),
+            expiry_date=date.today() - timedelta(days=1),
+            received_quantity=10,
+            current_quantity=10,
+            supplier=self.supplier,
+        )
+        recalled_batch = BatchInfo.objects.create(
+            inventory_item=self.item,
+            batch_number="BATCH-RECALLED",
+            manufacture_date=date.today() - timedelta(days=10),
+            expiry_date=date.today() + timedelta(days=100),
+            received_quantity=10,
+            current_quantity=10,
+            supplier=self.supplier,
+            is_recalled=True,
+        )
+        for bad_batch in (expired_batch, recalled_batch):
+            res = self.client.post(
+                reverse("stocktransaction-list"),
+                {
+                    "inventory_item_id": str(self.item.inventory_item_id),
+                    "batch_info_id": bad_batch.id,
+                    "transaction_type": "OUT",
+                    "quantity": 5,
+                },
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            bad_batch.refresh_from_db()
+            self.assertEqual(bad_batch.current_quantity, 10)
+
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 50)
+        self.assertEqual(StockTransaction.objects.count(), 0)
+
+    def test_adjust_sets_stock_and_records_difference(self):
+        res = self.client.post(
+            reverse("stocktransaction-list"),
+            {
+                "inventory_item_id": str(self.item.inventory_item_id),
+                "transaction_type": "ADJUST",
+                "quantity": 38,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["quantity"], -12)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 38)
+
+    def test_complete_transfer_validates_status_and_creates_transaction(self):
+        transfer = StockTransfer.objects.create(
+            from_location="A1",
+            to_location="B1",
+            inventory_item=self.item,
+            batch_info=self.batch,
+            quantity=10,
+            status="IN_TRANSIT",
+        )
+        url = reverse("stocktransfer-complete", kwargs={"pk": transfer.transfer_id})
+        res = self.client.post(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, "COMPLETED")
+        self.assertIsNotNone(transfer.completed_date)
+        self.assertEqual(
+            StockTransaction.objects.filter(
+                transaction_type="TRANSFER", reference_number=str(transfer.transfer_id)
+            ).count(),
+            1,
+        )
+
+        # Completing an already COMPLETED or CANCELLED transfer is rejected
+        self.assertEqual(self.client.post(url).status_code, status.HTTP_400_BAD_REQUEST)
+        cancelled = StockTransfer.objects.create(
+            from_location="A1",
+            to_location="B1",
+            inventory_item=self.item,
+            quantity=5,
+            status="CANCELLED",
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("stocktransfer-complete", kwargs={"pk": cancelled.transfer_id})
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_reconcile_count_updates_last_counted_and_adjusts_discrepancy(self):
+        res = self.client.post(
+            reverse("inventorycount-list"),
+            {
+                "inventory_item_id": str(self.item.inventory_item_id),
+                "expected_quantity": 50,
+                "actual_quantity": 45,
+                "notes": "Cycle count",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["status"], "DISCREPANCY")
+        self.assertEqual(res.data["discrepancy"], -5)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock, 45)
+        self.assertIsNotNone(self.item.last_counted)
+        self.assertEqual(
+            StockTransaction.objects.filter(transaction_type="ADJUST", quantity=-5).count(),
+            1,
+        )
+
+    def test_service_rolls_back_atomically_on_batch_mismatch(self):
+        other_med = Medication.objects.create(
+            name="Other",
+            generic_name="Other",
+            dosage_form="TAB",
+            strength="10mg",
+            active_ingredient="Other",
+            drug_code="NDC-OTHER",
+            category=self.category,
+        )
+        other_item = InventoryItem.objects.create(
+            medication=other_med,
+            current_stock=10,
+            minimum_threshold=1,
+            maximum_capacity=50,
+            reorder_point=5,
+            reorder_quantity=10,
+            shelf_location="C1",
+            unit_cost="1.00",
+            selling_price="2.00",
+        )
+        with self.assertRaises(Exception):
+            services.record_transaction(
+                inventory_item=other_item,
+                batch_info=self.batch,
+                transaction_type="IN",
+                quantity=5,
+                created_by=self.user,
+            )
+        other_item.refresh_from_db()
+        self.batch.refresh_from_db()
+        self.assertEqual(other_item.current_stock, 10)
+        self.assertEqual(self.batch.current_quantity, 50)
+        self.assertEqual(StockTransaction.objects.count(), 0)
 
     @unittest.expectedFailure
     def test_current_stock_cannot_be_directly_overwritten_via_api(self):
