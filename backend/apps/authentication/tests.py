@@ -9,6 +9,8 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from apps.inventory.models import Category, InventoryItem, Medication, StockTransaction
+
 User = get_user_model()
 TEST_PASSWORD = "test-pass-not-real-123"
 
@@ -253,3 +255,275 @@ class ProductionReadinessTests(APITestCase):
             format="json",
         )
         self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class AccountManagementAPITests(APITestCase):
+    """Tests for logout, /me/, /password/change/, UserViewSet CRUD, deactivation, and 409."""
+
+    def setUp(self):
+        self.admin = create_test_user(email="acct-admin@example.com", role="ADMIN")
+        self.staff = create_test_user(email="acct-staff@example.com", role="STAFF")
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def test_logout_blacklists_refresh_token_and_rejects_invalid_tokens(self):
+        login_res = self.client.post(
+            reverse("token_obtain_pair"),
+            {"email": self.staff.email, "password": TEST_PASSWORD},
+            format="json",
+        )
+        refresh_token = login_res.data["refresh"]
+
+        # Unauthenticated logout rejected
+        self.assertEqual(
+            self.client.post(reverse("auth_logout"), {"refresh": refresh_token}, format="json").status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.staff)
+        # Missing / invalid token returns 400
+        self.assertEqual(
+            self.client.post(reverse("auth_logout"), {}, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(reverse("auth_logout"), {"refresh": "not-a-token"}, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Valid logout returns 205 and blocks reuse of the refresh token
+        logout_res = self.client.post(
+            reverse("auth_logout"), {"refresh": refresh_token}, format="json"
+        )
+        self.assertEqual(logout_res.status_code, status.HTTP_205_RESET_CONTENT)
+        self.assertEqual(
+            self.client.post(reverse("token_refresh"), {"refresh": refresh_token}, format="json").status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_me_endpoint_get_and_patch_only_allowed_fields(self):
+        self.client.force_authenticate(user=self.staff)
+        get_res = self.client.get(reverse("auth_me"))
+        self.assertEqual(get_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(get_res.data["email"], self.staff.email)
+
+        patch_res = self.client.patch(
+            reverse("auth_me"),
+            {
+                "first_name": "Ada",
+                "last_name": "Lovelace",
+                "role": "ADMIN",
+                "is_active": False,
+                "is_staff": True,
+                "profile": {"phone_number": "555-7777"},
+            },
+            format="json",
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.staff.refresh_from_db()
+        self.assertEqual(self.staff.first_name, "Ada")
+        self.assertEqual(self.staff.last_name, "Lovelace")
+        self.assertEqual(self.staff.role, "STAFF")
+        self.assertTrue(self.staff.is_active)
+        self.assertFalse(self.staff.is_staff)
+        self.assertEqual(self.staff.profile.phone_number, "555-7777")
+
+    def test_password_change_validates_old_and_new_password_and_blacklists_tokens(self):
+        login_res = self.client.post(
+            reverse("token_obtain_pair"),
+            {"email": self.staff.email, "password": TEST_PASSWORD},
+            format="json",
+        )
+        old_refresh = login_res.data["refresh"]
+
+        self.client.force_authenticate(user=self.staff)
+        # Wrong old password -> 400
+        self.assertEqual(
+            self.client.post(
+                reverse("password_change"),
+                {"old_password": "wrong-password", "new_password": "StrongNewPassword!99"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # Weak new password -> 400
+        self.assertEqual(
+            self.client.post(
+                reverse("password_change"),
+                {"old_password": TEST_PASSWORD, "new_password": "123"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Valid change -> 200, old refresh blacklisted, new password logs in
+        ok_res = self.client.post(
+            reverse("password_change"),
+            {"old_password": TEST_PASSWORD, "new_password": "StrongNewPassword!99"},
+            format="json",
+        )
+        self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.post(reverse("token_refresh"), {"refresh": old_refresh}, format="json").status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("token_obtain_pair"),
+                {"email": self.staff.email, "password": "StrongNewPassword!99"},
+                format="json",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_user_viewset_crud_and_non_admin_forbidden(self):
+        # Non-ADMIN gets 403 on POST, PATCH, DELETE
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self.client.post(
+                reverse("user-list"),
+                {"email": "x@example.com", "password": "StrongNewPassword!99", "role": "STAFF"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                reverse("user-detail", kwargs={"pk": self.staff.user_id}),
+                {"first_name": "Nope"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(reverse("user-detail", kwargs={"pk": self.staff.user_id})).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # ADMIN can POST, PATCH, DELETE
+        self.client.force_authenticate(user=self.admin)
+        create_res = self.client.post(
+            reverse("user-list"),
+            {"email": "created@example.com", "password": "StrongNewPassword!99", "role": "PHARMACIST"},
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        detail_url = reverse("user-detail", kwargs={"pk": create_res.data["user_id"]})
+
+        patch_res = self.client.patch(detail_url, {"first_name": "Updated"}, format="json")
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data["first_name"], "Updated")
+
+        del_res = self.client.delete(detail_url)
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_deactivate_reactivate_self_and_last_admin_protections_and_protected_delete_409(self):
+        login_res = self.client.post(
+            reverse("token_obtain_pair"),
+            {"email": self.staff.email, "password": TEST_PASSWORD},
+            format="json",
+        )
+        staff_refresh = login_res.data["refresh"]
+
+        # Self-deactivation and self-deletion rejected; last active ADMIN protected
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(
+            self.client.post(reverse("user-deactivate", kwargs={"pk": self.admin.user_id})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.delete(reverse("user-detail", kwargs={"pk": self.admin.user_id})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Another admin cannot deactivate or delete the last remaining active ADMIN
+        admin2 = create_test_user(email="acct-admin2@example.com", role="ADMIN")
+        self.client.force_authenticate(user=admin2)
+        self.assertEqual(
+            self.client.post(reverse("user-deactivate", kwargs={"pk": self.admin.user_id})).status_code,
+            status.HTTP_200_OK,
+        )
+        # Now admin2 is the last active ADMIN; self-check blocks, and if inactive admin tries to deactivate admin2 -> 400
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(
+            self.client.post(reverse("user-deactivate", kwargs={"pk": admin2.user_id})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.delete(reverse("user-detail", kwargs={"pk": admin2.user_id})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.client.force_authenticate(user=admin2)
+        self.assertEqual(
+            self.client.post(reverse("user-reactivate", kwargs={"pk": self.admin.user_id})).status_code,
+            status.HTTP_200_OK,
+        )
+
+        # Deactivate staff -> login and refresh both rejected
+        deact_res = self.client.post(reverse("user-deactivate", kwargs={"pk": self.staff.user_id}))
+        self.assertEqual(deact_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(deact_res.data["is_active"])
+        self.assertEqual(
+            self.client.post(
+                reverse("token_obtain_pair"),
+                {"email": self.staff.email, "password": TEST_PASSWORD},
+                format="json",
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("token_refresh"),
+                {"refresh": staff_refresh},
+                format="json",
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # Reactivate staff -> login works again
+        react_res = self.client.post(reverse("user-reactivate", kwargs={"pk": self.staff.user_id}))
+        self.assertEqual(react_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(react_res.data["is_active"])
+        self.assertEqual(
+            self.client.post(
+                reverse("token_obtain_pair"),
+                {"email": self.staff.email, "password": TEST_PASSWORD},
+                format="json",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+
+        # ProtectedError on DELETE when user has audit history -> 409 Conflict
+        cat = Category.objects.create(name="AuthCat", code="AUTH-CAT")
+        med = Medication.objects.create(
+            name="AuthMed",
+            generic_name="AuthMed",
+            dosage_form="TAB",
+            strength="10mg",
+            active_ingredient="AuthMed",
+            drug_code="NDC-AUTH-1",
+            category=cat,
+        )
+        item = InventoryItem.objects.create(
+            medication=med,
+            current_stock=10,
+            minimum_threshold=1,
+            maximum_capacity=50,
+            reorder_point=5,
+            reorder_quantity=10,
+            shelf_location="A1",
+            unit_cost="1.00",
+            selling_price="2.00",
+        )
+        StockTransaction.objects.create(
+            inventory_item=item,
+            transaction_type="IN",
+            quantity=10,
+            created_by=self.staff,
+        )
+        del_protected = self.client.delete(
+            reverse("user-detail", kwargs={"pk": self.staff.user_id})
+        )
+        self.assertEqual(del_protected.status_code, status.HTTP_409_CONFLICT)

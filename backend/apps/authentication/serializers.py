@@ -72,3 +72,53 @@ class UserSerializer(serializers.ModelSerializer):
             user.save()
 
         return user
+
+
+class LogoutSerializer(serializers.Serializer):
+    """Serializer for refresh token blacklisting on logout."""
+    refresh = serializers.CharField()
+
+
+class MeSerializer(serializers.ModelSerializer):
+    """Serializer for viewing and updating the authenticated user's own account and profile."""
+    profile = UserProfileSerializer(required=False)
+
+    class Meta:
+        model = User
+        fields = (
+            'user_id', 'email', 'first_name', 'last_name',
+            'role', 'is_active', 'is_staff', 'profile',
+        )
+        read_only_fields = ('user_id', 'email', 'role', 'is_active', 'is_staff')
+
+    def update(self, instance, validated_data):
+        """Update allowed user fields and nested profile fields."""
+        profile_data = validated_data.pop('profile', None)
+        instance = super().update(instance, validated_data)
+        if profile_data is not None and hasattr(instance, 'profile'):
+            profile_serializer = UserProfileSerializer(
+                instance.profile, data=profile_data, partial=True
+            )
+            profile_serializer.is_valid(raise_exception=True)
+            profile_serializer.save()
+        return instance
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    """Serializer for self-service password change with old password verification."""
+    old_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True)
+
+    def validate_old_password(self, value):
+        user = self.context['request'].user
+        if not user.check_password(value):
+            raise serializers.ValidationError('Old password is incorrect.')
+        return value
+
+    def validate_new_password(self, value):
+        user = self.context['request'].user
+        try:
+            validate_password(value, user=user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(list(exc.messages))
+        return value

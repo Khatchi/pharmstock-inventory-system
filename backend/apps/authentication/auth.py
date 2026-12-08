@@ -1,11 +1,21 @@
 """
 Authentication views and serializers for JWT.
 """
+from django.contrib.auth import get_user_model
+from rest_framework import permissions, status
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from apps.authentication.serializers import UserSerializer
+from apps.authentication.serializers import LogoutSerializer, UserSerializer
+
+User = get_user_model()
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -43,9 +53,48 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     throttle_scope = 'auth'
 
 
+class CustomTokenRefreshSerializer(TokenRefreshSerializer):
+    """Reject refresh attempts for deactivated users."""
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs['refresh'])
+        user_id = refresh.get(api_settings.USER_ID_CLAIM)
+        user = User.objects.filter(user_id=user_id).first() if user_id else None
+        if user is None or not user.is_active:
+            raise AuthenticationFailed('User account is inactive.')
+        return super().validate(attrs)
+
+
 class CustomTokenRefreshView(TokenRefreshView):
     """
-    Custom token refresh view with auth throttling.
+    Custom token refresh view with inactive-user check and auth throttling.
     """
+    serializer_class = CustomTokenRefreshSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'auth'
+
+
+class LogoutView(APIView):
+    """Blacklist the supplied refresh token on logout."""
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        raw_token = serializer.validated_data['refresh']
+        try:
+            token = RefreshToken(raw_token)
+            if str(token.get(api_settings.USER_ID_CLAIM)) != str(request.user.user_id):
+                return Response(
+                    {'detail': 'Invalid refresh token.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            token.blacklist()
+        except TokenError:
+            return Response(
+                {'detail': 'Invalid or expired refresh token.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(status=status.HTTP_205_RESET_CONTENT)
