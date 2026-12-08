@@ -14,6 +14,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 
 from .models import Report
 from .serializers import ReportSerializer
+from .services import generate_report
 
 class ReportViewSet(mixins.CreateModelMixin,
                     mixins.RetrieveModelMixin,
@@ -47,19 +48,13 @@ class ReportViewSet(mixins.CreateModelMixin,
         'status': ['exact'],
         'generated_at': ['gte', 'lte', 'exact'],
     }
-    ordering_fields = ['-generated_at', 'report_type', 'status']
+    ordering_fields = ['generated_at', 'report_type', 'status']
+    ordering = ['-generated_at']
 
     def perform_create(self, serializer):
-        """
-        Set the `generated_by` field to the current user and trigger
-        the report generation process.
-        """
-        # In a real-world application, this is where you would trigger
-        # an asynchronous task to generate the report.
-        # from .tasks import generate_report_task
-        # report = serializer.save(generated_by=self.request.user)
-        # generate_report_task.delay(report.report_id)
-        serializer.save(generated_by=self.request.user)
+        """Create the Report and generate its output synchronously."""
+        report = serializer.save(generated_by=self.request.user)
+        serializer.instance = generate_report(report)
 
     @action(detail=True, methods=['get'], url_path='download')
     def download(self, request, pk=None):

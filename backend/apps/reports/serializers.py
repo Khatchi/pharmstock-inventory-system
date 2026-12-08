@@ -23,7 +23,15 @@ class ReportSerializer(serializers.ModelSerializer):
             'error_message', 'is_available', 'file_size_display'
         )
         read_only_fields = (
-            'report_id', 'generated_at', 'report_file', 'file_size',
+            'report_id', 'generated_at', 'status', 'report_file', 'file_size',
             'execution_time', 'error_message', 'is_available',
             'file_size_display', 'generated_by'
         )
+
+    def validate(self, attrs):
+        """Ensure start_date is not after end_date."""
+        start_date = attrs.get('start_date')
+        end_date = attrs.get('end_date')
+        if start_date and end_date and start_date > end_date:
+            raise serializers.ValidationError({'end_date': 'End date must be on or after start date.'})
+        return attrs
