@@ -2,6 +2,7 @@
 Authentication views and serializers for JWT.
 """
 from django.contrib.auth import get_user_model
+from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
@@ -12,6 +13,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, Toke
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from utils.schema import LOGOUT_SCHEMA, TOKEN_OBTAIN_SCHEMA, TOKEN_REFRESH_SCHEMA
 
 from apps.authentication.serializers import LogoutSerializer, UserSerializer
 
@@ -44,10 +46,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return data
 
 
+@extend_schema(**TOKEN_OBTAIN_SCHEMA)
 class CustomTokenObtainPairView(TokenObtainPairView):
-    """
-    Custom token obtain pair view to use the custom serializer and auth throttling.
-    """
     serializer_class = CustomTokenObtainPairSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'auth'
@@ -65,17 +65,16 @@ class CustomTokenRefreshSerializer(TokenRefreshSerializer):
         return super().validate(attrs)
 
 
+@extend_schema(**TOKEN_REFRESH_SCHEMA)
 class CustomTokenRefreshView(TokenRefreshView):
-    """
-    Custom token refresh view with inactive-user check and auth throttling.
-    """
     serializer_class = CustomTokenRefreshSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'auth'
 
 
+@extend_schema(**LOGOUT_SCHEMA)
 class LogoutView(APIView):
-    """Blacklist the supplied refresh token on logout."""
+    serializer_class = LogoutSerializer
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'auth'

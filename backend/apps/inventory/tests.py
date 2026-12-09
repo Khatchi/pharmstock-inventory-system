@@ -978,13 +978,25 @@ class InventoryStep5ValidationAndAlertsTests(APITestCase):
             self.client.get(reverse("schema-swagger-ui")).status_code,
             status.HTTP_401_UNAUTHORIZED,
         )
+        self.assertEqual(
+            self.client.get(reverse("schema")).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
         self.client.force_authenticate(user=self.manager)
         self.assertEqual(
             self.client.get(reverse("schema-swagger-ui")).status_code,
             status.HTTP_403_FORBIDDEN,
         )
+        self.assertEqual(
+            self.client.get(reverse("schema")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
         admin = create_test_user(email="swagger-admin@example.com", role="ADMIN")
         self.client.force_authenticate(user=admin)
+        self.assertEqual(
+            self.client.get(reverse("schema")).status_code,
+            status.HTTP_200_OK,
+        )
         self.assertEqual(
             self.client.get(reverse("schema-swagger-ui")).status_code,
             status.HTTP_200_OK,
@@ -998,9 +1010,44 @@ class InventoryStep5ValidationAndAlertsTests(APITestCase):
     def test_swagger_is_public_when_debug_is_true(self):
         self.client.force_authenticate(user=None)
         self.assertEqual(
+            self.client.get(reverse("schema")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
             self.client.get(reverse("schema-swagger-ui")).status_code,
             status.HTTP_200_OK,
         )
+
+    @override_settings(DEBUG=False)
+    def test_openapi_schema_quality(self):
+        admin = create_test_user(email="schema-admin@example.com", role="ADMIN")
+        self.client.force_authenticate(user=admin)
+        response = self.client.get(f"{reverse('schema')}?format=json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        schema = response.json()
+        paths = schema.get("paths", {})
+        self.assertTrue(paths)
+
+        http_methods = {"get", "post", "put", "patch", "delete"}
+        for path, methods in paths.items():
+            seen_summaries = set()
+            for method, operation in methods.items():
+                if method not in http_methods:
+                    continue
+                summary = operation.get("summary", "")
+                self.assertTrue(summary, f"Missing summary for {method.upper()} {path}")
+                self.assertLess(len(summary), 60, f"Summary too long for {method.upper()} {path}: {summary}")
+                self.assertFalse(summary.endswith("."), f"Summary ends with period: {summary}")
+                self.assertNotIn(summary, seen_summaries, f"Duplicate summary on {path}: {summary}")
+                seen_summaries.add(summary)
+                self.assertTrue(operation.get("tags"), f"Missing tags for {method.upper()} {path}")
+
+        security_schemes = schema.get("components", {}).get("securitySchemes", {})
+        self.assertIn("jwtAuth", security_schemes)
+        self.assertEqual(security_schemes["jwtAuth"].get("type"), "http")
+        self.assertEqual(security_schemes["jwtAuth"].get("scheme"), "bearer")
+        self.assertEqual(security_schemes["jwtAuth"].get("bearerFormat"), "JWT")
 
     def test_transactions_exceeding_batch_received_quantity_return_400(self):
         batch = BatchInfo.objects.create(

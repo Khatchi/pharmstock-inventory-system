@@ -8,29 +8,22 @@ for downloading report files.
 """
 from django.http import FileResponse
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import extend_schema_view
 from rest_framework import filters, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from utils.schema import REPORT_SCHEMA
 
 from .models import Report
 from .serializers import ReportSerializer
 from .services import generate_report
 
 
+@extend_schema_view(**REPORT_SCHEMA)
 class ReportViewSet(mixins.CreateModelMixin,
                     mixins.RetrieveModelMixin,
                     mixins.ListModelMixin,
                     viewsets.GenericViewSet):
-    """
-    API endpoint for viewing and generating reports.
-
-    - **List:** Returns a list of all generated reports.
-    - **Retrieve:** Returns details of a specific report.
-    - **Create:** Initiates the generation of a new report.
-      (Note: The actual report generation should be handled asynchronously,
-      e.g., by a Celery task).
-    - **Download:** A custom action to download the report file.
-    """
     queryset = Report.objects.all().select_related('generated_by')
     serializer_class = ReportSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -59,9 +52,6 @@ class ReportViewSet(mixins.CreateModelMixin,
 
     @action(detail=True, methods=['get'], url_path='download')
     def download(self, request, pk=None):
-        """
-        Provides a direct download link for a completed report file.
-        """
         report = self.get_object()
         if report.is_available and report.report_file:
             try:

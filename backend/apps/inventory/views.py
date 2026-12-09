@@ -11,10 +11,21 @@ Key features include:
 """
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import extend_schema_view
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from utils.permissions import IsAdminOrManagerWrite, IsPharmacyStaffWrite
+from utils.schema import (
+    ALERT_SCHEMA,
+    BATCH_SCHEMA,
+    CATEGORY_SCHEMA,
+    COUNT_SCHEMA,
+    INVENTORY_ITEM_SCHEMA,
+    MEDICATION_SCHEMA,
+    TRANSACTION_SCHEMA,
+    TRANSFER_SCHEMA,
+)
 
 from .models import (
     BatchInfo,
@@ -39,8 +50,8 @@ from .serializers import (
 from .services import complete_transfer, reconcile_count, record_transaction
 
 
+@extend_schema_view(**CATEGORY_SCHEMA)
 class CategoryViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing drug categories."""
     queryset = Category.objects.all().select_related('parent_category')
     serializer_class = CategorySerializer
     permission_classes = [IsAdminOrManagerWrite]
@@ -50,8 +61,8 @@ class CategoryViewSet(viewsets.ModelViewSet):
     ordering_fields = ['name', 'code', 'level']
 
 
+@extend_schema_view(**MEDICATION_SCHEMA)
 class MedicationViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing medications."""
     queryset = Medication.objects.all().select_related('category')
     serializer_class = MedicationSerializer
     permission_classes = [IsAdminOrManagerWrite]
@@ -61,8 +72,8 @@ class MedicationViewSet(viewsets.ModelViewSet):
     ordering_fields = ['name', 'generic_name', 'created_at']
 
 
+@extend_schema_view(**INVENTORY_ITEM_SCHEMA)
 class InventoryItemViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing inventory items."""
     queryset = InventoryItem.objects.all().select_related('medication__category')
     serializer_class = InventoryItemSerializer
     permission_classes = [IsAdminOrManagerWrite]
@@ -72,8 +83,8 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
     ordering_fields = ['medication__name', 'current_stock', 'last_counted']
 
 
+@extend_schema_view(**BATCH_SCHEMA)
 class BatchInfoViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing medication batches."""
     queryset = BatchInfo.objects.all().select_related('inventory_item__medication', 'supplier')
     serializer_class = BatchInfoSerializer
     permission_classes = [IsPharmacyStaffWrite]
@@ -83,11 +94,11 @@ class BatchInfoViewSet(viewsets.ModelViewSet):
     ordering_fields = ['expiry_date', 'received_date']
 
 
+@extend_schema_view(**TRANSACTION_SCHEMA)
 class StockTransactionViewSet(mixins.CreateModelMixin,
                               mixins.RetrieveModelMixin,
                               mixins.ListModelMixin,
                               viewsets.GenericViewSet):
-    """API endpoint for recording and auditing stock transactions (append-only)."""
     queryset = StockTransaction.objects.all().select_related(
         'inventory_item__medication', 'batch_info', 'created_by'
     )
@@ -112,8 +123,8 @@ class StockTransactionViewSet(mixins.CreateModelMixin,
         )
 
 
+@extend_schema_view(**ALERT_SCHEMA)
 class StockAlertViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing stock alerts."""
     queryset = StockAlert.objects.all().select_related(
         'inventory_item__medication', 'batch_info', 'resolved_by'
     )
@@ -126,7 +137,6 @@ class StockAlertViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def resolve(self, request, pk=None):
-        """Mark an alert as resolved."""
         alert = self.get_object()
         if alert.is_resolved:
             return Response({'status': 'Alert already resolved'}, status=status.HTTP_400_BAD_REQUEST)
@@ -142,8 +152,8 @@ class StockAlertViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
+@extend_schema_view(**TRANSFER_SCHEMA)
 class StockTransferViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing stock transfers."""
     queryset = StockTransfer.objects.all().select_related('inventory_item__medication', 'batch_info')
     serializer_class = StockTransferSerializer
     permission_classes = [IsPharmacyStaffWrite]
@@ -155,13 +165,12 @@ class StockTransferViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def complete(self, request, pk=None):
-        """Mark a stock transfer as completed and log a TRANSFER transaction."""
         transfer = complete_transfer(transfer=self.get_object(), completed_by=request.user)
         return Response(self.get_serializer(transfer).data)
 
 
+@extend_schema_view(**COUNT_SCHEMA)
 class InventoryCountViewSet(viewsets.ModelViewSet):
-    """API endpoint for managing physical inventory counts."""
     queryset = InventoryCount.objects.all().select_related('inventory_item__medication', 'counted_by')
     serializer_class = InventoryCountSerializer
     permission_classes = [IsPharmacyStaffWrite]

@@ -7,12 +7,19 @@ and searching to ensure efficient and secure data handling.
 """
 from django.db.models.deletion import ProtectedError
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import filters, generics, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from utils.permissions import IsAdminRole, IsOwnerOrAdmin
+from utils.schema import (
+    CURRENT_USER_SCHEMA,
+    PASSWORD_CHANGE_SCHEMA,
+    PROFILE_SCHEMA,
+    USER_SCHEMA,
+)
 
 from .models import User, UserProfile
 from .serializers import (
@@ -49,15 +56,8 @@ def _check_admin_self_and_last_admin(request_user, target_user, action_label):
             )
     return None
 
+@extend_schema_view(**USER_SCHEMA)
 class UserViewSet(viewsets.ModelViewSet):
-    """
-    API endpoint for viewing and managing users.
-
-    Provides full CRUD functionality for users. Includes filtering by role
-    and active status, searching by name and email, and ordering.
-    Querysets are optimized using `select_related` to fetch user profiles
-    efficiently.
-    """
     serializer_class = UserSerializer
     permission_classes = [IsAdminRole]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
@@ -72,7 +72,6 @@ class UserViewSet(viewsets.ModelViewSet):
         return User.objects.all().select_related('profile').order_by('-date_joined')
 
     def destroy(self, request, *args, **kwargs):
-        """Delete a user unless protected by self/last-admin rules or audit history."""
         target = self.get_object()
         error_response = _check_admin_self_and_last_admin(request.user, target, 'delete')
         if error_response is not None:
@@ -88,7 +87,6 @@ class UserViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def deactivate(self, request, pk=None):
-        """Deactivate a user account and revoke all outstanding refresh tokens."""
         target = self.get_object()
         error_response = _check_admin_self_and_last_admin(request.user, target, 'deactivate')
         if error_response is not None:
@@ -101,7 +99,6 @@ class UserViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def reactivate(self, request, pk=None):
-        """Reactivate a previously deactivated user account."""
         target = self.get_object()
         if not target.is_active:
             target.is_active = True
@@ -109,8 +106,8 @@ class UserViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(target).data)
 
 
+@extend_schema_view(**CURRENT_USER_SCHEMA)
 class CurrentUserView(generics.RetrieveUpdateAPIView):
-    """Retrieve or update the currently authenticated user's name and profile."""
     serializer_class = MeSerializer
     permission_classes = [permissions.IsAuthenticated]
     http_method_names = ['get', 'patch', 'head', 'options']
@@ -119,8 +116,9 @@ class CurrentUserView(generics.RetrieveUpdateAPIView):
         return User.objects.select_related('profile').get(pk=self.request.user.pk)
 
 
+@extend_schema(**PASSWORD_CHANGE_SCHEMA)
 class PasswordChangeView(APIView):
-    """Allow an authenticated user to change their own password and revoke old tokens."""
+    serializer_class = PasswordChangeSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
@@ -132,17 +130,11 @@ class PasswordChangeView(APIView):
         return Response({'detail': 'Password updated successfully.'}, status=status.HTTP_200_OK)
 
 
+@extend_schema_view(**PROFILE_SCHEMA)
 class UserProfileViewSet(mixins.RetrieveModelMixin,
                          mixins.UpdateModelMixin,
                          mixins.ListModelMixin,
                          viewsets.GenericViewSet):
-    """
-    API endpoint for viewing and managing user profiles.
-
-    Allows users to view and edit their own profiles. Administrators can
-    access all profiles. Profiles are auto-created with users and cannot
-    be created or deleted directly.
-    """
     serializer_class = UserProfileSerializer
     permission_classes = [permissions.IsAuthenticated, IsOwnerOrAdmin]
 
