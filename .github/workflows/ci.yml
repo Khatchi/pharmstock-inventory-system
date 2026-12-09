@@ -41,6 +41,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
+      - name: Install lint and audit tools
+        run: pip install ruff pip-audit
+
+      - name: Lint with ruff
+        run: ruff check --config backend/ruff.toml backend/
+
+      - name: Audit Python dependencies
+        run: pip-audit -r backend/requirements.txt
+
       - name: Run Django checks, migration check, and tests
         working-directory: backend
         env:
