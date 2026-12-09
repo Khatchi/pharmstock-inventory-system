@@ -12,15 +12,15 @@ PharmStock is a backend REST API built for an **in-house pharmacy team** (admini
 
 | Component | Package / Technology | Pinned Version |
 |---|---|---|
-| Web Framework | Django | `5.2.6` |
-| REST API | djangorestframework | `3.16.1` |
+| Web Framework | Django | `5.2.20` |
+| REST API | djangorestframework | `3.18.3` |
 | Database | PostgreSQL (`psycopg2-binary`) | `2.9.10` |
 | Authentication | djangorestframework_simplejwt | `5.5.1` |
-| API Documentation | drf-yasg | `1.21.10` |
+| API Documentation | drf-spectacular | `0.30.0` |
 | Filtering | django-filter | `25.1` |
 | CORS | django-cors-headers | `4.9.0` |
 | Environment Config | django-environ | `0.12.0` |
-| Image Handling | pillow | `11.3.0` |
+| Image Handling | pillow | `13.0.0` |
 | WSGI Server | gunicorn | `27.0.1` |
 | Static Files | whitenoise | `6.12.0` |
 
@@ -106,7 +106,7 @@ All API endpoints are versioned under `/api/v1/`.
 |---|---|---|---|
 | `GET` | `/health/` | Public (`AllowAny`) | Checks DB (`SELECT 1`), returns `200` or `503` |
 | `GET` | `/admin/` | Django Staff | Django Admin (`current_stock` / `current_quantity` read-only) |
-| `GET` | `/swagger/`, `/redoc/`, `/swagger<format>/` | Public if `DEBUG=True`, `ADMIN` only if `DEBUG=False` | OpenAPI / Swagger UI & ReDoc |
+| `GET` | `/api/schema/`, `/swagger/`, `/redoc/` | Public if `DEBUG=True`, `ADMIN` only if `DEBUG=False` | OpenAPI 3 schema, Swagger UI & ReDoc |
 
 ### Authentication (`/api/v1/auth/`)
 
@@ -202,12 +202,12 @@ From `backend/` with the virtual environment activated:
 python manage.py test -v 2
 ```
 
-All **68** tests pass across `authentication` (21), `inventory` (37), `reports` (6), and `suppliers` (4).
+All **73** tests pass across `authentication` (21), `inventory` (41), `reports` (7), and `suppliers` (4).
 
 ## Testing and Quality Notes
 
-- **Covered:** JWT issue/refresh/rotation/blacklisting, logout revocation, `/me/`, password change & validators, role-based access control across all apps, `UserViewSet` self/last-admin/409 protections, atomic stock updates & rollbacks, 15 PostgreSQL `CheckConstraint`s, batch date/quantity/expiry/recall rules, category cycle protection & level cascading, automated stock alerts, synchronous CSV report generation & scoping, `/health/`, throttling, and Swagger `DEBUG` gating.
-- **Not covered:** True multi-threaded concurrency stress tests on `select_for_update()`, `BatchInfo` exact `expiry_date == today` boundary tests, `ReportViewSet` filtering/ordering edge cases, and frontend tests (frontend is not yet implemented).
+- **Covered:** JWT issue/refresh/rotation/blacklisting, logout revocation, `/me/`, password change & validators, role-based access control across all apps, `UserViewSet` self/last-admin/409 protections, atomic stock updates & rollbacks, 15 PostgreSQL `CheckConstraint`s, batch date/quantity/expiry/recall rules (including `expiry_date == today`), category cycle protection & level cascading, automated stock alerts, synchronous CSV report generation with formula sanitization & scoping, `/health/`, throttling, and Swagger `DEBUG` gating.
+- **Not covered:** True multi-threaded concurrency stress tests on `select_for_update()`, `ReportViewSet` filtering/ordering edge cases, and frontend tests (frontend is not yet implemented).
 
 ## Project Status
 
@@ -224,4 +224,4 @@ All **68** tests pass across `authentication` (21), `inventory` (37), `reports` 
 
 - **Name:** Solomon Ngwu
 - **GitHub:** https://github.com/Khatchi/pharmstock-inventory-system
-- **LinkedIn:** https://www.linkedin.com/in/your-profile
+- **LinkedIn:** https://www.linkedin.com/in/solomonngwu
