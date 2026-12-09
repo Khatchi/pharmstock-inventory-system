@@ -1,7 +1,6 @@
 # Python
 .env
 venv/
-migrations/
 *.py[cod]
 __pycache__/
 *.so
