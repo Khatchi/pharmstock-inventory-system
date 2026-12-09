@@ -29,6 +29,7 @@ db.sqlite3-journal
 media/
 profile_pics/
 static/
+staticfiles/
 
 # Virtual Environment
 venv/
@@ -71,5 +72,3 @@ package-lock.json
 
 # Backups
 backup_before_4c.sql
-
-docs/

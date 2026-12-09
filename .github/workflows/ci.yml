@@ -1,0 +1,58 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pharmstock_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_throwaway_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run Django checks, migration check, and tests
+        working-directory: backend
+        env:
+          SECRET_KEY: ci-throwaway-secret-key-not-for-production
+          DEBUG: 'True'
+          ALLOWED_HOSTS: 127.0.0.1,localhost
+          DB_NAME: pharmstock_ci
+          DB_USER: ci_user
+          DB_PASSWORD: ci_throwaway_password
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py test -v 2 --noinput

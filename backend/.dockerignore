@@ -1,0 +1,15 @@
+venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+media/
+staticfiles/
+profile_pics/
+.git/
+.gitignore
+*.sql
+.pytest_cache/
+.coverage
+htmlcov/
