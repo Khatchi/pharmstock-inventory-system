@@ -2,6 +2,7 @@
 Supplier models for the pharmstock application.
 """
 import uuid
+
 from django.db import models
 
 SUPPLIER_TYPES = [

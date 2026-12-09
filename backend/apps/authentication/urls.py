@@ -1,12 +1,11 @@
 """
 URL configuration for the authentication app.
 """
-from django.urls import path, include
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
-from .views import CurrentUserView, PasswordChangeView, UserProfileViewSet, UserViewSet
+
 from .auth import CustomTokenObtainPairView, CustomTokenRefreshView, LogoutView
-
-
+from .views import CurrentUserView, PasswordChangeView, UserProfileViewSet, UserViewSet
 
 # Create a router and register our viewsets with it.
 router = DefaultRouter()

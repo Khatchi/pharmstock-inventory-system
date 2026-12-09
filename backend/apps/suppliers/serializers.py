@@ -2,6 +2,7 @@
 Serializers for the suppliers app.
 """
 from rest_framework import serializers
+
 from .models import Supplier
 
 

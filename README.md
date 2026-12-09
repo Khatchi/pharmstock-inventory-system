@@ -213,11 +213,15 @@ All **68** tests pass across `authentication` (21), `inventory` (37), `reports` 
 
 - **Backend API:** Complete.
 - **Containerisation:** The backend (`gunicorn` on Python 3.12-slim) and PostgreSQL 16 database run with `docker compose` via `docker-compose.yml` and `backend/Dockerfile`; see [docs/docker.md](docs/docker.md).
-- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `manage.py check`, `manage.py makemigrations --check --dry-run`, and `manage.py test` (68 tests) against PostgreSQL 16 on every push and pull request to `main`.
+- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `ruff`, `pip-audit`, `manage.py check`, `manage.py makemigrations --check --dry-run`, and `manage.py test` against PostgreSQL 16 on every push and pull request to `main`.
 - **Frontend (`frontend/`):** Contains only an empty Vite + React + TypeScript scaffold (29 empty placeholder files); UI implementation is planned.
+
+### Known Limitations
+
+- **Physical inventory counts (`reconcile_count`):** Recording a count discrepancy in `apps/inventory/services.py` updates `InventoryItem.current_stock`, sets `last_counted`, and logs an `ADJUST` `StockTransaction`, but does not adjust individual `BatchInfo.current_quantity` rows. If an item tracks multiple batches, batch quantities must be adjusted separately via batch-level transactions.
 
 ## Author
 
-- **Name:** [Solomon Ngwu]
-- **GitHub:** [https://github.com/Khatchi/pharmstock-inventory-system]
-- **LinkedIn:** [LinkedIn URL]
+- **Name:** Solomon Ngwu
+- **GitHub:** https://github.com/Khatchi/pharmstock-inventory-system
+- **LinkedIn:** https://www.linkedin.com/in/your-profile

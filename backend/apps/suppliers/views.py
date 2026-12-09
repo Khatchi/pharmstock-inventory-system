@@ -5,13 +5,13 @@ This module provides the viewset for the Supplier model, with support
 for filtering, searching, and ordering to allow for efficient querying
 of supplier data.
 """
-from rest_framework import viewsets, filters
 from django_filters.rest_framework import DjangoFilterBackend
-
+from rest_framework import filters, viewsets
 from utils.permissions import IsAdminOrManagerWrite
 
 from .models import Supplier
 from .serializers import SupplierSerializer
+
 
 class SupplierViewSet(viewsets.ModelViewSet):
     """

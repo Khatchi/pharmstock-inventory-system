@@ -6,18 +6,21 @@ incorporating DRF best practices such as query optimization, filtering,
 and searching to ensure efficient and secure data handling.
 """
 from django.db.models.deletion import ProtectedError
-from rest_framework import viewsets, permissions, filters, generics, mixins, status
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, generics, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+from utils.permissions import IsAdminRole, IsOwnerOrAdmin
 
 from .models import User, UserProfile
 from .serializers import (
-    MeSerializer, PasswordChangeSerializer, UserProfileSerializer, UserSerializer,
+    MeSerializer,
+    PasswordChangeSerializer,
+    UserProfileSerializer,
+    UserSerializer,
 )
-from utils.permissions import IsAdminRole, IsOwnerOrAdmin
 
 
 def _blacklist_user_tokens(user):
