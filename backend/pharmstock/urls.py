@@ -2,41 +2,43 @@
 Main URL configuration for the pharmstock project.
 
 This module routes URLs to the appropriate apps and sets up the
-API documentation endpoints using drf-yasg for Swagger and ReDoc.
+OpenAPI 3 schema and documentation endpoints using drf-spectacular.
 """
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.db import connection
-from django.http import JsonResponse
 from django.urls import include, path
-from drf_yasg import openapi
-from drf_yasg.views import get_schema_view
+from drf_spectacular.utils import extend_schema
+from drf_spectacular.views import (
+    SpectacularAPIView,
+    SpectacularRedocView,
+    SpectacularSwaggerView,
+)
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+    throttle_classes,
+)
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
 from utils.permissions import IsDebugOrAdminRole
+from utils.schema import HEALTH_SCHEMA
 
 
+@extend_schema(**HEALTH_SCHEMA)
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([])
 def health_check(request):
-    """Unauthenticated health check verifying database connectivity."""
     try:
         with connection.cursor() as cursor:
             cursor.execute('SELECT 1')
-        return JsonResponse({'status': 'ok'}, status=200)
+        return Response({'status': 'ok'}, status=200)
     except Exception:
-        return JsonResponse({'status': 'unavailable'}, status=503)
-
-# Configure the schema view for API documentation
-schema_view = get_schema_view(
-   openapi.Info(
-      title="Pharmstock API",
-      default_version='v1',
-      description="API documentation for the Pharmstock Inventory Management System.",
-      terms_of_service="https://www.google.com/policies/terms/",
-      contact=openapi.Contact(email="contact@pharmstock.local"),
-      license=openapi.License(name="BSD License"),
-   ),
-   public=True,
-   permission_classes=(IsDebugOrAdminRole,),
-)
+        return Response({'status': 'unavailable'}, status=503)
 
 # Main URL patterns for the project
 urlpatterns = [
@@ -51,10 +53,26 @@ urlpatterns = [
         path('suppliers/', include('apps.suppliers.urls')),
     ])),
 
-    # API documentation endpoints
-    path('swagger<format>/', schema_view.without_ui(cache_timeout=0), name='schema-json'),
-    path('swagger/', schema_view.with_ui('swagger', cache_timeout=0), name='schema-swagger-ui'),
-    path('redoc/', schema_view.with_ui('redoc', cache_timeout=0), name='schema-redoc'),
+    # OpenAPI 3 schema and documentation endpoints
+    path(
+        'api/schema/',
+        SpectacularAPIView.as_view(permission_classes=[IsDebugOrAdminRole]),
+        name='schema',
+    ),
+    path(
+        'swagger/',
+        SpectacularSwaggerView.as_view(
+            url_name='schema', permission_classes=[IsDebugOrAdminRole]
+        ),
+        name='schema-swagger-ui',
+    ),
+    path(
+        'redoc/',
+        SpectacularRedocView.as_view(
+            url_name='schema', permission_classes=[IsDebugOrAdminRole]
+        ),
+        name='schema-redoc',
+    ),
 ]
 
 if settings.DEBUG:

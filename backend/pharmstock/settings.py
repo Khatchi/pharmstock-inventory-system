@@ -50,7 +50,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'rest_framework',
     'rest_framework_simplejwt.token_blacklist',
-    'drf_yasg',
+    'drf_spectacular',
     'django_filters',
 
     # Local apps
@@ -81,6 +81,7 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 25,
     'DEFAULT_FILTER_BACKENDS': [
@@ -199,6 +200,49 @@ CORS_ALLOWED_ORIGINS = env.list(
     'CORS_ALLOWED_ORIGINS',
     default=['http://localhost:5173', 'http://127.0.0.1:5173'] if DEBUG else [],
 )
+
+# OpenAPI 3 / drf-spectacular settings
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'PharmStock Inventory API',
+    'VERSION': '1.0.0',
+    'DESCRIPTION': (
+        'In-house pharmacy inventory management REST API for tracking medications, '
+        'batches, expirations, stock movements, alerts, suppliers, and CSV reports.\n\n'
+        'Authentication (JWT 3-step flow):\n'
+        '1. Obtain access and refresh tokens via POST /api/v1/auth/token/.\n'
+        '2. Send Authorization: Bearer <access_token> on protected requests.\n'
+        '3. Rotate tokens via POST /api/v1/auth/token/refresh/ or revoke via POST /api/v1/auth/logout/.\n\n'
+        'Roles: ADMIN (full access and user management), MANAGER (catalog, suppliers, all reports), '
+        'PHARMACIST (stock transactions, batches, transfers, counts, alerts, own reports), '
+        'STAFF (read-only inventory/suppliers, own profile and reports).\n\n'
+        'Error format: Standard DRF JSON responses using {"detail": "..."} or field-keyed '
+        '{"field_name": ["error message"]}.'
+    ),
+    'SERVE_INCLUDE_SCHEMA': False,
+    'CONTACT': {
+        'name': 'PharmStock Maintainer',
+        'email': 'maintainer@example.com',
+    },
+    'LICENSE': {
+        'name': 'MIT License',
+    },
+    'TAGS': [
+        {'name': 'Authentication', 'description': 'JWT login, refresh, logout, and password management.'},
+        {'name': 'Users', 'description': 'Admin-only user account management and deactivation.'},
+        {'name': 'Profiles', 'description': 'User profile viewing and updates.'},
+        {'name': 'Categories', 'description': 'Hierarchical medication categories.'},
+        {'name': 'Medications', 'description': 'Medication catalog.'},
+        {'name': 'Inventory', 'description': 'Medication stock levels and reorder thresholds.'},
+        {'name': 'Batches', 'description': 'Batch/lot tracking and expiration status.'},
+        {'name': 'Transactions', 'description': 'Append-only stock movement audit trail.'},
+        {'name': 'Alerts', 'description': 'Automated low-stock, out-of-stock, and expiry alerts.'},
+        {'name': 'Transfers', 'description': 'Inter-location stock transfers.'},
+        {'name': 'Counts', 'description': 'Physical inventory cycle counts and reconciliation.'},
+        {'name': 'Suppliers', 'description': 'Medication suppliers.'},
+        {'name': 'Reports', 'description': 'Synchronous CSV report generation and downloads.'},
+        {'name': 'Health', 'description': 'Service health check.'},
+    ],
+}
 
 # Production security settings (safe defaults when DEBUG=False; off in dev when DEBUG=True)
 SECURE_SSL_REDIRECT = env.bool('SECURE_SSL_REDIRECT', default=not DEBUG)
