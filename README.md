@@ -1,5 +1,7 @@
 # PharmStock
 
+![CI](https://github.com/Khatchi/pharmstock-inventory-system/actions/workflows/ci.yml/badge.svg)
+
 A pharmacy inventory management API for tracking medications, batch expirations, stock movements, alerts, suppliers, and reports.
 
 ## Overview
@@ -210,8 +212,9 @@ All **68** tests pass across `authentication` (21), `inventory` (37), `reports` 
 ## Project Status
 
 - **Backend API:** Complete.
+- **Containerisation:** The backend (`gunicorn` on Python 3.12-slim) and PostgreSQL 16 database run with `docker compose` via `docker-compose.yml` and `backend/Dockerfile`; see [docs/docker.md](docs/docker.md).
+- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `manage.py check`, `manage.py makemigrations --check --dry-run`, and `manage.py test` (68 tests) against PostgreSQL 16 on every push and pull request to `main`.
 - **Frontend (`frontend/`):** Contains only an empty Vite + React + TypeScript scaffold (29 empty placeholder files); UI implementation is planned.
-- **Infrastructure:** `Dockerfile`, `docker-compose.yml`, and CI workflows are planned and not yet included in the repository.
 
 ## Author
 
