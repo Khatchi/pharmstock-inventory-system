@@ -8,12 +8,18 @@ operations, preventing issues like circular dependencies and oversized payloads.
 """
 from rest_framework import serializers
 
-from .models import (
-    Category, Medication, InventoryItem, BatchInfo, StockTransaction,
-    StockAlert, StockTransfer, InventoryCount
-)
 from apps.suppliers.models import Supplier
 
+from .models import (
+    BatchInfo,
+    Category,
+    InventoryCount,
+    InventoryItem,
+    Medication,
+    StockAlert,
+    StockTransaction,
+    StockTransfer,
+)
 
 # --- Minimal Serializers for Nested Representations ---
 
@@ -112,6 +118,48 @@ class InventoryItemSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'inventory_item_id', 'current_stock', 'last_counted', 'stock_status',
         )
+
+    def validate(self, attrs):
+        """Mirror InventoryItem DB CheckConstraints for thresholds, capacity, and pricing."""
+        min_threshold = attrs.get(
+            'minimum_threshold', getattr(self.instance, 'minimum_threshold', None)
+        )
+        reorder_point = attrs.get(
+            'reorder_point', getattr(self.instance, 'reorder_point', None)
+        )
+        max_capacity = attrs.get(
+            'maximum_capacity', getattr(self.instance, 'maximum_capacity', None)
+        )
+        reorder_qty = attrs.get(
+            'reorder_quantity', getattr(self.instance, 'reorder_quantity', None)
+        )
+        unit_cost = attrs.get(
+            'unit_cost', getattr(self.instance, 'unit_cost', None)
+        )
+        selling_price = attrs.get(
+            'selling_price', getattr(self.instance, 'selling_price', None)
+        )
+
+        errors = {}
+        if max_capacity is not None and max_capacity < 1:
+            errors['maximum_capacity'] = 'Maximum capacity must be at least 1.'
+        if reorder_qty is not None and reorder_qty < 1:
+            errors['reorder_quantity'] = 'Reorder quantity must be at least 1.'
+        if unit_cost is not None and unit_cost < 0:
+            errors['unit_cost'] = 'Unit cost cannot be negative.'
+        if selling_price is not None and selling_price < 0:
+            errors['selling_price'] = 'Selling price cannot be negative.'
+        if min_threshold is not None and max_capacity is not None and min_threshold > max_capacity:
+            errors['minimum_threshold'] = 'Minimum threshold cannot exceed maximum capacity.'
+        if reorder_point is not None:
+            if min_threshold is not None and reorder_point < min_threshold:
+                errors['reorder_point'] = 'Reorder point must be greater than or equal to minimum threshold.'
+            elif max_capacity is not None and reorder_point > max_capacity:
+                errors['reorder_point'] = 'Reorder point cannot exceed maximum capacity.'
+
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
 
 class BatchInfoSerializer(serializers.ModelSerializer):

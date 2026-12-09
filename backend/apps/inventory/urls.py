@@ -1,17 +1,18 @@
 """
 URL configuration for the inventory app.
 """
-from django.urls import path, include
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
+
 from .views import (
-    CategoryViewSet,
-    MedicationViewSet,
-    InventoryItemViewSet,
     BatchInfoViewSet,
-    StockTransactionViewSet,
-    StockAlertViewSet,
-    StockTransferViewSet,
+    CategoryViewSet,
     InventoryCountViewSet,
+    InventoryItemViewSet,
+    MedicationViewSet,
+    StockAlertViewSet,
+    StockTransactionViewSet,
+    StockTransferViewSet,
 )
 
 # Create a router and register our viewsets with it.

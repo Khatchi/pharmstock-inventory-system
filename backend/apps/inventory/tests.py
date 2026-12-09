@@ -12,8 +12,13 @@ from rest_framework.test import APITestCase
 
 from apps.inventory import services
 from apps.inventory.models import (
-    BatchInfo, Category, InventoryCount, InventoryItem, Medication,
-    StockAlert, StockTransaction, StockTransfer,
+    BatchInfo,
+    Category,
+    InventoryItem,
+    Medication,
+    StockAlert,
+    StockTransaction,
+    StockTransfer,
 )
 from apps.suppliers.models import Supplier
 
@@ -996,6 +1001,117 @@ class InventoryStep5ValidationAndAlertsTests(APITestCase):
             self.client.get(reverse("schema-swagger-ui")).status_code,
             status.HTTP_200_OK,
         )
+
+    def test_transactions_exceeding_batch_received_quantity_return_400(self):
+        batch = BatchInfo.objects.create(
+            inventory_item=self.item,
+            batch_number="BATCH-CAP",
+            manufacture_date=date.today() - timedelta(days=10),
+            expiry_date=date.today() + timedelta(days=180),
+            received_quantity=20,
+            current_quantity=15,
+            supplier=self.supplier,
+        )
+        for tx_type, qty in (("IN", 6), ("RETURN", 6), ("ADJUST", 25)):
+            res = self.client.post(
+                reverse("stocktransaction-list"),
+                {
+                    "inventory_item_id": str(self.item.inventory_item_id),
+                    "batch_info_id": batch.id,
+                    "transaction_type": tx_type,
+                    "quantity": qty,
+                },
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("quantity", res.data)
+
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 15)
+
+    def test_invalid_inventory_item_thresholds_return_400(self):
+        med2 = Medication.objects.create(
+            name="ThreshMed",
+            generic_name="ThreshMed",
+            dosage_form="TAB",
+            strength="10mg",
+            active_ingredient="ThreshMed",
+            drug_code="NDC-THRESH-1",
+            category=self.category,
+        )
+        base_payload = {
+            "medication_id": str(med2.medication_id),
+            "minimum_threshold": 50,
+            "maximum_capacity": 20,
+            "reorder_point": 20,
+            "reorder_quantity": 5,
+            "shelf_location": "Z1",
+            "unit_cost": "1.00",
+            "selling_price": "2.00",
+        }
+        res_min_gt_max = self.client.post(
+            reverse("inventoryitem-list"), base_payload, format="json"
+        )
+        self.assertEqual(res_min_gt_max.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("minimum_threshold", res_min_gt_max.data)
+
+        res_reorder_low = self.client.post(
+            reverse("inventoryitem-list"),
+            {**base_payload, "minimum_threshold": 10, "maximum_capacity": 50, "reorder_point": 5},
+            format="json",
+        )
+        self.assertEqual(res_reorder_low.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("reorder_point", res_reorder_low.data)
+
+        res_reorder_high = self.client.post(
+            reverse("inventoryitem-list"),
+            {**base_payload, "minimum_threshold": 10, "maximum_capacity": 50, "reorder_point": 60},
+            format="json",
+        )
+        self.assertEqual(res_reorder_high.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("reorder_point", res_reorder_high.data)
+
+    def test_batch_expiry_date_equal_to_today_boundary(self):
+        today_batch = BatchInfo.objects.create(
+            inventory_item=self.item,
+            batch_number="BATCH-TODAY",
+            manufacture_date=date.today() - timedelta(days=30),
+            expiry_date=date.today(),
+            received_quantity=20,
+            current_quantity=10,
+            supplier=self.supplier,
+        )
+        self.assertFalse(today_batch.is_expired)
+        # Dispensing on expiry_date == today is still allowed and creates EXPIRING_SOON alert
+        res = self.client.post(
+            reverse("stocktransaction-list"),
+            {
+                "inventory_item_id": str(self.item.inventory_item_id),
+                "batch_info_id": today_batch.id,
+                "transaction_type": "OUT",
+                "quantity": 5,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            StockAlert.objects.filter(
+                inventory_item=self.item,
+                batch_info=today_batch,
+                alert_type="EXPIRING_SOON",
+                is_resolved=False,
+            ).count(),
+            1,
+        )
+
+    def test_inventory_item_stock_status_integer_overstock_boundary(self):
+        self.item.maximum_capacity = 10
+        self.item.minimum_threshold = 2
+        self.item.reorder_point = 3
+        self.item.current_stock = 9
+        self.assertEqual(self.item.stock_status, "OVERSTOCK")
+        self.item.current_stock = 8
+        self.assertEqual(self.item.stock_status, "NORMAL")
 
     def test_batch_expiry_before_manufacture_is_rejected(self):
         # Verify model clean() and API serializer both reject expiry_date <= manufacture_date

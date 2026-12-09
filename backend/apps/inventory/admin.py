@@ -3,8 +3,16 @@ Admin configurations for the inventory app.
 """
 from django.contrib import admin
 
-from .models import (BatchInfo, Category, InventoryCount, InventoryItem,
-                     Medication, StockAlert, StockTransaction, StockTransfer)
+from .models import (
+    BatchInfo,
+    Category,
+    InventoryCount,
+    InventoryItem,
+    Medication,
+    StockAlert,
+    StockTransaction,
+    StockTransfer,
+)
 
 
 @admin.register(Category)

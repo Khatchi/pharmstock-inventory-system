@@ -2,6 +2,7 @@
 Serializers for the reports app.
 """
 from rest_framework import serializers
+
 from .models import Report
 
 

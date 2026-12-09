@@ -154,6 +154,10 @@ def record_transaction(
         item, batch = _lock_item_and_batch(inventory_item, batch_info)
 
         if transaction_type in ADDITIVE_TYPES:
+            if batch is not None and batch.current_quantity + quantity > batch.received_quantity:
+                raise ValidationError(
+                    {'quantity': 'Batch quantity cannot exceed received quantity.'}
+                )
             item.current_stock = F('current_stock') + quantity
             item.save(update_fields=['current_stock'])
             item.refresh_from_db(fields=['current_stock'])
@@ -182,6 +186,10 @@ def record_transaction(
 
         elif transaction_type == 'ADJUST':
             if batch is not None:
+                if quantity > batch.received_quantity:
+                    raise ValidationError(
+                        {'quantity': 'Adjusted batch quantity cannot exceed received quantity.'}
+                    )
                 diff = quantity - batch.current_quantity
                 if diff == 0:
                     raise ValidationError({'quantity': 'Adjustment quantity matches current batch quantity.'})

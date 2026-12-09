@@ -17,6 +17,16 @@ class UnsupportedReportError(ValueError):
     """Raised when a requested report type or format is not supported."""
 
 
+CSV_FORMULA_PREFIXES = ('=', '+', '-', '@')
+
+
+def _sanitize_csv_cell(value):
+    """Prefix string values that could trigger spreadsheet formula execution."""
+    if isinstance(value, str) and value.startswith(CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
 def _build_inventory_level_rows():
     yield [
         'Medication', 'Drug Code', 'Current Stock', 'Minimum Threshold',
@@ -130,7 +140,7 @@ def generate_report(report):
         buffer = io.StringIO()
         writer = csv.writer(buffer)
         for row in builder(report):
-            writer.writerow(row)
+            writer.writerow([_sanitize_csv_cell(cell) for cell in row])
 
         csv_bytes = buffer.getvalue().encode('utf-8')
         filename = f'{report.report_type.lower()}_{report.report_id}.csv'

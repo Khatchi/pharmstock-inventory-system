@@ -3,8 +3,8 @@ Reports models for the pharmstock application.
 """
 import uuid
 
-from django.db import models
 from django.conf import settings
+from django.db import models
 
 # Choices for models
 REPORT_TYPES = [

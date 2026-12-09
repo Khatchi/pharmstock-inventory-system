@@ -293,7 +293,7 @@ class InventoryItem(models.Model):
             return StockStatus.OUT_OF_STOCK.value
         if self.current_stock <= self.minimum_threshold:
             return StockStatus.LOW_STOCK.value
-        if self.current_stock >= self.maximum_capacity * 0.9:
+        if self.current_stock * 10 >= self.maximum_capacity * 9:
             return StockStatus.OVERSTOCK.value
         return StockStatus.NORMAL.value
 

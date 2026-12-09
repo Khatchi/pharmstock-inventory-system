@@ -6,15 +6,16 @@ The viewset is read-only for existing reports but allows for the creation
 of new report generation tasks. It includes filtering and a custom action
 for downloading report files.
 """
-from rest_framework import viewsets, permissions, mixins, status, filters
-from rest_framework.decorators import action
-from rest_framework.response import Response
 from django.http import FileResponse
 from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, mixins, permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
 
 from .models import Report
 from .serializers import ReportSerializer
 from .services import generate_report
+
 
 class ReportViewSet(mixins.CreateModelMixin,
                     mixins.RetrieveModelMixin,

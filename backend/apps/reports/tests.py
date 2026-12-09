@@ -289,9 +289,12 @@ class ReportGenerationAndDownloadTests(APITestCase):
             status.HTTP_404_NOT_FOUND,
         )
 
-        with patch(
-            "apps.reports.services._build_inventory_level_rows",
-            side_effect=RuntimeError("/secret/internal/db/path"),
+        with (
+            self.assertLogs("apps.reports.services", level="ERROR"),
+            patch(
+                "apps.reports.services._build_inventory_level_rows",
+                side_effect=RuntimeError("/secret/internal/db/path"),
+            ),
         ):
             err_res = self.client.post(
                 reverse("report-list"),
@@ -352,3 +355,28 @@ class ReportGenerationAndDownloadTests(APITestCase):
             self.client.force_authenticate(user=privileged)
             self.assertEqual(self.client.get(staff_dl_url).status_code, status.HTTP_200_OK)
             self.assertEqual(self.client.get(pharm_dl_url).status_code, status.HTTP_200_OK)
+
+    def test_csv_formula_injection_is_sanitized_without_altering_numbers(self):
+        self.client.force_authenticate(user=self.manager)
+        self.tx.reference_number = "=SUM(A1:A2)"
+        self.tx.save(update_fields=["reference_number"])
+        self.normal_item.medication.name = "+DangerousMed"
+        self.normal_item.medication.save(update_fields=["name"])
+
+        today = date.today()
+        res = self.client.post(
+            reverse("report-list"),
+            {
+                "report_type": "TRANSACTION_HISTORY",
+                "start_date": (today - timedelta(days=1)).isoformat(),
+                "end_date": today.isoformat(),
+                "file_format": "CSV",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        dl = self.client.get(reverse("report-download", kwargs={"pk": res.data["report_id"]}))
+        rows = self._read_csv_rows(dl)
+        self.assertEqual(rows[1][2], "'+DangerousMed")
+        self.assertEqual(rows[1][4], "50")  # numeric quantity untouched
+        self.assertEqual(rows[1][5], "'=SUM(A1:A2)")

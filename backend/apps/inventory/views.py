@@ -9,24 +9,35 @@ Key features include:
 - Custom actions for specific business logic (e.g., resolving alerts).
 - Automated field population (e.g., `created_by` user).
 """
-from rest_framework import viewsets, filters, mixins, status
+from django.utils import timezone
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django_filters.rest_framework import DjangoFilterBackend
-from django.utils import timezone
-
 from utils.permissions import IsAdminOrManagerWrite, IsPharmacyStaffWrite
 
 from .models import (
-    Category, Medication, InventoryItem, BatchInfo, StockTransaction,
-    StockAlert, StockTransfer, InventoryCount
+    BatchInfo,
+    Category,
+    InventoryCount,
+    InventoryItem,
+    Medication,
+    StockAlert,
+    StockTransaction,
+    StockTransfer,
 )
 from .serializers import (
-    CategorySerializer, MedicationSerializer, InventoryItemSerializer,
-    BatchInfoSerializer, StockTransactionSerializer, StockAlertSerializer,
-    StockTransferSerializer, InventoryCountSerializer
+    BatchInfoSerializer,
+    CategorySerializer,
+    InventoryCountSerializer,
+    InventoryItemSerializer,
+    MedicationSerializer,
+    StockAlertSerializer,
+    StockTransactionSerializer,
+    StockTransferSerializer,
 )
 from .services import complete_transfer, reconcile_count, record_transaction
+
 
 class CategoryViewSet(viewsets.ModelViewSet):
     """API endpoint for managing drug categories."""
