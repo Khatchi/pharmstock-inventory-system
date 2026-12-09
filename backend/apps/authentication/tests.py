@@ -445,7 +445,8 @@ class AccountManagementAPITests(APITestCase):
             self.client.post(reverse("user-deactivate", kwargs={"pk": self.admin.user_id})).status_code,
             status.HTTP_200_OK,
         )
-        # Now admin2 is the last active ADMIN; self-check blocks, and if inactive admin tries to deactivate admin2 -> 400
+        # Now admin2 is the last active ADMIN; self-check blocks, and an
+        # inactive admin trying to deactivate admin2 must get 400
         self.client.force_authenticate(user=self.admin)
         self.assertEqual(
             self.client.post(reverse("user-deactivate", kwargs={"pk": admin2.user_id})).status_code,
