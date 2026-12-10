@@ -204,6 +204,14 @@ python manage.py test -v 2
 
 All **73** tests pass across `authentication` (21), `inventory` (41), `reports` (7), and `suppliers` (4).
 
+## Makefile
+
+A root `Makefile` wraps common local, quality, and Docker commands and runs tools through `backend/venv/bin/` without requiring manual virtualenv activation. Run `make help` to list every target:
+
+- **Setup & local dev:** `make venv`, `make install`, `make env`, `make migrate`, `make run`, `make test`
+- **Quality & CI:** `make lint`, `make audit`, `make schema`, `make ci`
+- **Docker:** `make up`, `make down`, `make docker-test`
+
 ## Testing and Quality Notes
 
 - **Covered:** JWT issue/refresh/rotation/blacklisting, logout revocation, `/me/`, password change & validators, role-based access control across all apps, `UserViewSet` self/last-admin/409 protections, atomic stock updates & rollbacks, 15 PostgreSQL `CheckConstraint`s, batch date/quantity/expiry/recall rules (including `expiry_date == today`), category cycle protection & level cascading, automated stock alerts, synchronous CSV report generation with formula sanitization & scoping, `/health/`, throttling, and Swagger `DEBUG` gating.
